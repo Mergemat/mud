@@ -1,0 +1,191 @@
+namespace mud_plugin
+
+// CLAP v1.2 ABI constants and `@repr(C)` interchange types.
+// Pure Blood definitions matching `<clap/clap.h>` and the thin C entry shim.
+
+pub const CLAP_VERSION_MAJOR: u32 = 1u32
+pub const CLAP_VERSION_MINOR: u32 = 2u32
+pub const CLAP_VERSION_REVISION: u32 = 2u32
+
+// clap_process_status
+pub const CLAP_PROCESS_ERROR: i32 = 0i32
+pub const CLAP_PROCESS_CONTINUE: i32 = 1i32
+pub const CLAP_PROCESS_CONTINUE_IF_NOT_QUIET: i32 = 2i32
+pub const CLAP_PROCESS_TAIL: i32 = 3i32
+pub const CLAP_PROCESS_SLEEP: i32 = 4i32
+
+// clap_param_info_flags
+pub const CLAP_PARAM_IS_STEPPED: u32 = 1u32 << 0
+pub const CLAP_PARAM_IS_PERIODIC: u32 = 1u32 << 1
+pub const CLAP_PARAM_IS_HIDDEN: u32 = 1u32 << 2
+pub const CLAP_PARAM_IS_READONLY: u32 = 1u32 << 3
+pub const CLAP_PARAM_IS_BYPASS: u32 = 1u32 << 4
+pub const CLAP_PARAM_IS_AUTOMATABLE: u32 = 1u32 << 5
+pub const CLAP_PARAM_IS_MODULATABLE: u32 = 1u32 << 8
+pub const CLAP_PARAM_IS_ENUM: u32 = 1u32 << 13
+
+// clap_audio_port_flags / port types
+pub const CLAP_AUDIO_PORT_IS_MAIN: u32 = 1u32 << 0
+pub const CLAP_AUDIO_PORT_SUPPORTS_64BITS: u32 = 1u32 << 1
+pub const CLAP_AUDIO_PORT_PREFERS_64BITS: u32 = 1u32 << 2
+pub const CLAP_AUDIO_PORT_REQUIRES_COMMON_SAMPLE_SIZE: u32 = 1u32 << 3
+pub const CLAP_INVALID_ID: u32 = 0xFFFF_FFFFu32
+
+pub const CLAP_PORT_TYPE_MONO: u32 = 1u32
+pub const CLAP_PORT_TYPE_STEREO: u32 = 2u32
+
+// clap_note_dialect
+pub const CLAP_NOTE_DIALECT_CLAP: u32 = 1u32 << 0
+pub const CLAP_NOTE_DIALECT_MIDI: u32 = 1u32 << 1
+pub const CLAP_NOTE_DIALECT_MIDI_MPE: u32 = 1u32 << 2
+pub const CLAP_NOTE_DIALECT_MIDI2: u32 = 1u32 << 3
+
+// Normalized event kinds exchanged with the C CLAP shim (matches clap_event_type)
+pub const CLAP_EVENT_NOTE_ON: u32 = 0u32
+pub const CLAP_EVENT_NOTE_OFF: u32 = 1u32
+pub const CLAP_EVENT_NOTE_CHOKE: u32 = 2u32
+pub const CLAP_EVENT_NOTE_END: u32 = 3u32
+pub const CLAP_EVENT_PARAM_VALUE: u32 = 5u32
+pub const CLAP_EVENT_PARAM_MOD: u32 = 6u32
+pub const CLAP_EVENT_MIDI: u32 = 10u32
+
+// Preset discovery location kinds
+pub const CLAP_PRESET_LOCATION_FILE: u32 = 0u32
+pub const CLAP_PRESET_LOCATION_PLUGIN: u32 = 1u32
+
+// Stable synthetic parameter ID for host bypass (outside user param range 0..127).
+pub const CLAP_BYPASS_PARAM_ID: u32 = 0x4D55_4259u32
+
+@repr(C) @derive(Copy)
+pub struct ClapVersion {
+    pub major: u32 = CLAP_VERSION_MAJOR
+    pub minor: u32 = CLAP_VERSION_MINOR
+    pub revision: u32 = CLAP_VERSION_REVISION
+}
+
+@repr(C) @derive(Copy)
+pub struct ClapAudioPortInfo {
+    pub id: u32 = 0u32
+    pub flags: u32 = 0u32
+    pub channel_count: u32 = 2u32
+    pub port_type: u32 = CLAP_PORT_TYPE_STEREO
+    pub in_place_pair: u32 = CLAP_INVALID_ID
+    pub name: [u8; 256] = [0u8; 256]
+}
+
+@repr(C) @derive(Copy)
+pub struct ClapNotePortInfo {
+    pub id: u32 = 0u32
+    pub supported_dialects: u32 = 0u32
+    pub preferred_dialect: u32 = 0u32
+    pub name: [u8; 256] = [0u8; 256]
+}
+
+@repr(C) @derive(Copy)
+pub struct ClapParamInfo {
+    pub id: u32 = 0u32
+    pub flags: u32 = 0u32
+    pub min_value: f64 = 0.0
+    pub max_value: f64 = 1.0
+    pub default_value: f64 = 0.0
+    pub name: [u8; 256] = [0u8; 256]
+    pub module: [u8; 1024] = [0u8; 1024]
+}
+
+/// Sample-accurate normalized CLAP event passed between C shim and Blood runtime.
+@repr(C) @derive(Copy)
+pub struct ClapEvent {
+    pub time: u32 = 0u32
+    pub kind: u32 = 0u32
+    pub param_id: u32 = 0u32
+    pub flags: u32 = 0u32
+    pub value: f64 = 0.0
+    pub key: i16 = -1i16
+    pub channel: i16 = 0i16
+    pub port_index: i16 = 0i16
+    pub reserved: i16 = 0i16
+    pub midi_data: [u8; 4] = [0u8; 4]
+}
+
+@repr(C) @derive(Copy)
+pub struct ClapTransport {
+    pub valid: u8 = 0u8
+    pub playing: u8 = 0u8
+    pub is_offline: u8 = 0u8
+    pub reserved: u8 = 0u8
+    pub tempo: f64 = 120.0
+    pub song_pos_beats: f64 = 0.0
+}
+
+/// Clean `clap_plugin_gui` C callback vtable so Track 2's Blood RGBA UI and
+/// 3-OS window shims attach without modifying the CLAP audio core.
+/// When `attached == 0`, the runtime operates in headless mode cleanly.
+@repr(C) @derive(Copy)
+pub struct ClapGuiCallbacks {
+    pub attached: u32 = 0u32
+    pub default_width: u32 = 640u32
+    pub default_height: u32 = 360u32
+    pub resizable: u32 = 1u32
+    pub user_data: u64 = 0u64
+    pub is_api_supported: u64 = 0u64
+    pub get_size: u64 = 0u64
+    pub can_resize: u64 = 0u64
+    pub set_size: u64 = 0u64
+    pub set_scale: u64 = 0u64
+    pub set_parent: u64 = 0u64
+    pub show: u64 = 0u64
+    pub hide: u64 = 0u64
+    pub destroy: u64 = 0u64
+    pub on_timer: u64 = 0u64
+}
+
+pub struct GuiState {
+    pub callbacks: ClapGuiCallbacks = ClapGuiCallbacks {}
+    pub created: bool = false
+    pub visible: bool = false
+    pub width: u32 = 640u32
+    pub height: u32 = 360u32
+    pub scale: f64 = 1.0
+    pub parent_handle: u64 = 0u64
+}
+
+pub fn GuiState.attach(mut g: GuiState, cb: ClapGuiCallbacks) {
+    g.callbacks = cb
+    if cb.default_width > 0u32 { g.width = cb.default_width }
+    if cb.default_height > 0u32 { g.height = cb.default_height }
+}
+
+pub fn GuiState.is_attached(g: GuiState) -> bool {
+    g.callbacks.attached != 0u32
+}
+
+pub fn write_cstr_256(text: str, mut dst: [u8; 256]) {
+    let b: [u8] = text
+    let max_n = if b.len() < 255u64 { b.len() } else { 255u64 }
+    for i in 0..max_n { dst[i] = b[i] }
+    dst[max_n] = 0u8
+}
+
+pub fn write_cstr_1024(text: str, mut dst: [u8; 1024]) {
+    let b: [u8] = text
+    let max_n = if b.len() < 1023u64 { b.len() } else { 1023u64 }
+    for i in 0..max_n { dst[i] = b[i] }
+    dst[max_n] = 0u8
+}
+
+pub fn write_str_buf(text: str, mut buf: [u8]) -> u64 {
+    let b: [u8] = text
+    let n = b.len()
+    let copy_n = if n < buf.len() { n } else { buf.len() }
+    for i in 0..copy_n { buf[i] = b[i] }
+    n
+}
+
+pub fn write_cstr_buf(text: str, mut buf: [u8]) -> bool {
+    if buf.len() == 0u64 { return false }
+    let b: [u8] = text
+    let max_n = if b.len() < buf.len() - 1u64 { b.len() } else { buf.len() - 1u64 }
+    for i in 0..max_n { buf[i] = b[i] }
+    buf[max_n] = 0u8
+    true
+}

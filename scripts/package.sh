@@ -19,7 +19,9 @@ install -m 755 build/mud "$kit/libexec/mud"
 install -m 755 build/mud-naga "$kit/libexec/mud-naga"
 node scripts/naga-notices.mjs "$kit/NAGA-NOTICES.txt"
 cp -R pkg/mud "$kit/lib/mud"
-rm -f "$kit/lib/mud/src/"*_tests.blood
+cp -R pkg/mud_core "$kit/lib/mud_core"
+cp -R pkg/mud_plugin "$kit/lib/mud_plugin"
+rm -f "$kit/lib/mud/src/"*_tests.blood "$kit/lib/mud_core/src/"*_tests.blood "$kit/lib/mud_plugin/src/"*_tests.blood
 cp -R host docs LICENSE "$kit/"
 cmake "-DMUD_SDK=$kit/sdk" -P scripts/desktop-sdk.cmake
 cp -R skills/mud "$kit/skills/"

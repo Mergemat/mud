@@ -1,0 +1,185 @@
+namespace mud_plugin
+
+// Clean UTF-8 JSON DAW state (`mud.state` v1) — zero binary XML.
+// Decoupled from `.mudpreset` files: stores live parameter values by stable ID,
+// bypass state, opaque UI session JSON, and informational preset provenance/baseline.
+
+pub const STATE_FORMAT: str = "mud.state"
+pub const STATE_VERSION: u64 = 1u64
+pub const MAX_STATE_BYTES: u64 = 16u64 * 1024u64 * 1024u64
+
+pub struct DecodedState {
+    pub values: Vec<f32> = []
+    pub has_bypass: bool = false
+    pub bypass: bool = false
+    pub session_json: str = "{}"
+    pub has_preset: bool = false
+    pub preset_scope: PresetScope = .Init
+    pub preset_id: str = "init"
+    pub preset_name: str = "Init"
+    pub preset_category: str = ""
+    pub preset_author: str = ""
+    pub preset_path: str = ""
+    pub preset_baseline: Vec<f32> = []
+}
+
+pub fn encode_state_json(
+    spec: mud.PluginSpec,
+    values: [f32],
+    bypass: bool,
+    session_json: str,
+    active: ActivePreset,
+) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("{\n")
+    out.push_str("  \"format\": \"mud.state\",\n")
+    out.push_str("  \"version\": 1,\n")
+    out.push_str("  \"plugin\": {\n")
+    out.push_str("    \"code\": ${mud_core.json_escape(spec.code)},\n")
+    out.push_str("    \"name\": ${mud_core.json_escape(spec.name)},\n")
+    out.push_str("    \"vendor\": ${mud_core.json_escape(spec.vendor)},\n")
+    out.push_str("    \"version\": ${mud_core.json_escape(spec.version)}\n")
+    out.push_str("  },\n")
+    out.push_str("  \"bypass\": ${if bypass { "true" } else { "false" }},\n")
+    out.push_str("  \"session\": ${mud_core.json_escape(if session_json.is_empty() { "{}" } else { session_json })},\n")
+    out.push_str("  \"preset\": {\n")
+    out.push_str("    \"scope\": ${mud_core.json_escape(active.scope.as_str())},\n")
+    out.push_str("    \"id\": ${mud_core.json_escape(active.id)},\n")
+    out.push_str("    \"name\": ${mud_core.json_escape(active.name)},\n")
+    out.push_str("    \"category\": ${mud_core.json_escape(active.category)},\n")
+    out.push_str("    \"author\": ${mud_core.json_escape(active.author)},\n")
+    out.push_str("    \"path\": ${mud_core.json_escape(active.file_path)},\n")
+    out.push_str("    \"baseline\": {")
+    if !spec.params.is_empty() { out.push_str("\n") }
+    for i in 0..spec.params.len() {
+        let p = spec.params[i]
+        let bv = if i < active.baseline.len() && std.f32.is_finite(active.baseline[i]) {
+            active.baseline[i]
+        } else { p.default_val }
+        out.push_str("      ${mud_core.json_escape(p.id)}: ")
+        if p.unit == .Bool {
+            out.push_str(if bv >= 0.5f32 { "true" } else { "false" })
+        } else if !p.choices.is_empty() {
+            out.push_str(mud_core.json_escape(p.choices[choice_index_for_value(p, bv)].label))
+        } else {
+            out.push_str("$bv")
+        }
+        if i + 1u64 < spec.params.len() { out.push_str(",") }
+        out.push_str("\n")
+    }
+    out.push_str(if spec.params.is_empty() { "}\n" } else { "    }\n" })
+    out.push_str("  },\n")
+    out.push_str("  \"params\": {")
+    if !spec.params.is_empty() { out.push_str("\n") }
+    for i in 0..spec.params.len() {
+        let p = spec.params[i]
+        let v = if i < values.len() && std.f32.is_finite(values[i]) { values[i] } else { p.default_val }
+        out.push_str("    ${mud_core.json_escape(p.id)}: ")
+        if p.unit == .Bool {
+            out.push_str(if v >= 0.5f32 { "true" } else { "false" })
+        } else if !p.choices.is_empty() {
+            out.push_str(mud_core.json_escape(p.choices[choice_index_for_value(p, v)].label))
+        } else {
+            out.push_str("$v")
+        }
+        if i + 1u64 < spec.params.len() { out.push_str(",") }
+        out.push_str("\n")
+    }
+    out.push_str(if spec.params.is_empty() { "}\n" } else { "  }\n" })
+    out.push_str("}\n")
+    std.bytes.Bytes.into_str(move out) ?? "{}\n"
+}
+
+pub fn decode_state_json(spec: mud.PluginSpec, text: str) -> Option<DecodedState> {
+    if text.is_empty() || text.len() > MAX_STATE_BYTES { return .None }
+    let root = std.json.Cursor.new(text)
+    let rk = try { root.kind()? } catch { _ => return .None }
+    if !(rk is .Object) { return .None }
+
+    let fmt = ""
+    let ver_ok = false
+    let plugin_code = ""
+    let has_params = false
+    let out = DecodedState {
+        values: default_values(spec),
+        preset_baseline: default_values(spec),
+    }
+
+    let cur = root
+    loop {
+        let nf = try { cur.next_field()? } catch { _ => return .None }
+        let .Some(f) = nf else { break }
+        let key = try { f.key_str()? } catch { _ => return .None }
+        if key == "format" {
+            fmt = try { f.value.as_str()? } catch { _ => return .None }
+        } else if key == "version" {
+            let v = try { f.value.as_f64()? } catch { _ => return .None }
+            if v == 1.0 { ver_ok = true }
+        } else if key == "plugin" {
+            let pk = try { f.value.kind()? } catch { _ => continue }
+            if pk is .Object {
+                let pc = f.value
+                loop {
+                    let pnf = try { pc.next_field()? } catch { _ => break }
+                    let .Some(pf) = pnf else { break }
+                    let pkey = try { pf.key_str()? } catch { _ => break }
+                    if pkey == "code" || pkey == "id" {
+                        let c = try { pf.value.as_str()? } catch { _ => "" }
+                        if !c.is_empty() { plugin_code = c }
+                    }
+                }
+            }
+        } else if key == "bypass" {
+            let bk = try { f.value.kind()? } catch { _ => continue }
+            if bk is .Bool {
+                out.bypass = try { f.value.as_bool()? } catch { _ => false }
+                out.has_bypass = true
+            }
+        } else if key == "session" {
+            let sk = try { f.value.kind()? } catch { _ => continue }
+            if sk is .Str {
+                let s = try { f.value.as_str()? } catch { _ => "{}" }
+                if s.len() <= 65536u64 { out.session_json = s }
+            }
+        } else if key == "preset" {
+            let pk = try { f.value.kind()? } catch { _ => continue }
+            if pk is .Object {
+                out.has_preset = true
+                let pc = f.value
+                loop {
+                    let pnf = try { pc.next_field()? } catch { _ => break }
+                    let .Some(pf) = pnf else { break }
+                    let pkey = try { pf.key_str()? } catch { _ => break }
+                    if pkey == "scope" {
+                        let s = try { pf.value.as_str()? } catch { _ => "init" }
+                        out.preset_scope = parse_preset_scope(s)
+                    } else if pkey == "id" {
+                        out.preset_id = try { pf.value.as_str()? } catch { _ => "init" }
+                    } else if pkey == "name" {
+                        out.preset_name = try { pf.value.as_str()? } catch { _ => "Init" }
+                    } else if pkey == "category" {
+                        out.preset_category = try { pf.value.as_str()? } catch { _ => "" }
+                    } else if pkey == "author" {
+                        out.preset_author = try { pf.value.as_str()? } catch { _ => "" }
+                    } else if pkey == "path" {
+                        out.preset_path = try { pf.value.as_str()? } catch { _ => "" }
+                    } else if pkey == "baseline" {
+                        let bk = try { pf.value.kind()? } catch { _ => continue }
+                        if bk is .Object {
+                            let _ = decode_params_object(spec, pf.value, mut out.preset_baseline)
+                        }
+                    }
+                }
+            }
+        } else if key == "params" {
+            let pk = try { f.value.kind()? } catch { _ => return .None }
+            if !(pk is .Object) { return .None }
+            if !decode_params_object(spec, f.value, mut out.values) { return .None }
+            has_params = true
+        }
+    }
+
+    if fmt != STATE_FORMAT || !ver_ok || !has_params { return .None }
+    if !plugin_code.is_empty() && plugin_code != spec.code { return .None }
+    .Some(move out)
+}

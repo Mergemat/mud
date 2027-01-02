@@ -1,0 +1,316 @@
+namespace mud_plugin
+
+// CLAP parameter mapping, text formatting/parsing, and RT-safe chunked linear/log ramp expansion.
+
+pub const RAMP_CHUNK_SAMPLES: u64 = 16u64
+
+pub fn has_bypass_param(spec: mud.PluginSpec) -> bool {
+    spec.kind == .Effect
+}
+
+pub fn total_param_count(spec: mud.PluginSpec) -> u32 {
+    let n = spec.params.len()
+    (if has_bypass_param(spec) { n + 1u64 } else { n }).to_u32()
+}
+
+pub fn build_param_info(spec: mud.PluginSpec, index: u32) -> Option<ClapParamInfo> {
+    let idx = index.to_u64()
+    if idx < spec.params.len() {
+        let p = spec.params[idx]
+        let flags = CLAP_PARAM_IS_AUTOMATABLE
+        if p.unit == .Bool {
+            flags = flags | CLAP_PARAM_IS_STEPPED
+        } else if !p.choices.is_empty() {
+            flags = flags | CLAP_PARAM_IS_STEPPED | CLAP_PARAM_IS_ENUM
+        } else {
+            if p.step > 0.0f32 { flags = flags | CLAP_PARAM_IS_STEPPED }
+            flags = flags | CLAP_PARAM_IS_MODULATABLE
+        }
+        let info = ClapParamInfo {
+            id: index,
+            flags,
+            min_value: if !p.choices.is_empty() { 0.0 } else { p.min_val.to_f64() },
+            max_value: if !p.choices.is_empty() { (p.choices.len() - 1u64).to_f64() } else { p.max_val.to_f64() },
+            default_value: if !p.choices.is_empty() {
+                choice_index_for_value(p, p.default_val).to_f64()
+            } else {
+                p.default_val.to_f64()
+            },
+        }
+        write_cstr_256(p.display_label(), mut info.name)
+        write_cstr_1024("", mut info.module)
+        return .Some(info)
+    }
+    if has_bypass_param(spec) && idx == spec.params.len() {
+        let info = ClapParamInfo {
+            id: CLAP_BYPASS_PARAM_ID,
+            flags: CLAP_PARAM_IS_BYPASS | CLAP_PARAM_IS_AUTOMATABLE | CLAP_PARAM_IS_STEPPED,
+            min_value: 0.0,
+            max_value: 1.0,
+            default_value: 0.0,
+        }
+        write_cstr_256("Bypass", mut info.name)
+        write_cstr_1024("", mut info.module)
+        return .Some(info)
+    }
+    .None
+}
+
+pub fn choice_index_for_value(p: mud.Param, v: f32) -> u64 {
+    if p.choices.is_empty() { return 0u64 }
+    let best = 0u64
+    let best_d = std.f32.abs(p.choices[0].value - v)
+    for i in 1..p.choices.len() {
+        let d = std.f32.abs(p.choices[i].value - v)
+        if d < best_d {
+            best_d = d
+            best = i
+        }
+    }
+    best
+}
+
+pub fn choice_value_for_index(p: mud.Param, idx_f: f64) -> f32 {
+    if p.choices.is_empty() { return p.default_val }
+    let raw = std.f64.round(idx_f)
+    let clamped = std.f64.clamp(raw, 0.0, (p.choices.len() - 1u64).to_f64()).to_u64()
+    p.choices[clamped].value
+}
+
+/// Convert a CLAP host parameter value to the internal DSP plain value.
+pub fn clap_to_dsp_value(p: mud.Param, clap_val: f64) -> f32 {
+    if !std.f64.is_finite(clap_val) { return p.default_val }
+    if p.unit == .Bool {
+        return if clap_val >= 0.5 { 1.0f32 } else { 0.0f32 }
+    }
+    if !p.choices.is_empty() {
+        return choice_value_for_index(p, clap_val)
+    }
+    let lo = p.min_val.to_f64()
+    let hi = p.max_val.to_f64()
+    let v = std.f64.clamp(clap_val, lo, hi)
+    if p.step > 0.0f32 {
+        let step = p.step.to_f64()
+        let q = lo + std.f64.round((v - lo) / step) * step
+        return std.f64.clamp(q, lo, hi).to_f32()
+    }
+    v.to_f32()
+}
+
+/// Convert an internal DSP plain value back to the CLAP host parameter space.
+pub fn dsp_to_clap_value(p: mud.Param, dsp_val: f32) -> f64 {
+    if !std.f32.is_finite(dsp_val) {
+        return if !p.choices.is_empty() { choice_index_for_value(p, p.default_val).to_f64() } else { p.default_val.to_f64() }
+    }
+    if p.unit == .Bool {
+        return if dsp_val >= 0.5f32 { 1.0 } else { 0.0 }
+    }
+    if !p.choices.is_empty() {
+        return choice_index_for_value(p, dsp_val).to_f64()
+    }
+    std.f64.clamp(dsp_val.to_f64(), p.min_val.to_f64(), p.max_val.to_f64())
+}
+
+pub fn param_value_to_text(p: mud.Param, clap_val: f64) -> str {
+    if !std.f64.is_finite(clap_val) { return "0" }
+    if p.unit == .Bool {
+        return if clap_val >= 0.5 { "On" } else { "Off" }
+    }
+    if !p.choices.is_empty() {
+        let idx = std.f64.clamp(std.f64.round(clap_val), 0.0, (p.choices.len() - 1u64).to_f64()).to_u64()
+        return p.choices[idx].label.clone()
+    }
+    let v = std.f64.clamp(clap_val, p.min_val.to_f64(), p.max_val.to_f64())
+    match p.unit {
+        .Hz => {
+            if std.f64.abs(v) >= 1000.0 {
+                "${mud_core.format_f64(v / 1000.0, 2)} kHz"
+            } else {
+                "${mud_core.format_f64(v, 1)} Hz"
+            }
+        },
+        .Db => "${mud_core.format_f64(v, 1)} dB",
+        .Ms => "${mud_core.format_f64(v, 1)} ms",
+        .Sec => "${mud_core.format_f64(v, 2)} s",
+        .Percent => "${mud_core.format_f64(v, 1)} %",
+        .Semi => "${mud_core.format_f64(v, 1)} st",
+        _ => mud_core.format_f64(v, 2),
+    }
+}
+
+pub fn bypass_value_to_text(val: f64) -> str {
+    if val >= 0.5 { "Bypassed" } else { "Active" }
+}
+
+fn strip_numeric_prefix(raw: str) -> (str, str) {
+    let s = raw.trim()
+    let b: [u8] = s
+    let i = 0u64
+    if i < b.len() && (b[i] == '+' || b[i] == '-') { i += 1u64 }
+    let has_digit = false
+    while i < b.len() && b[i] >= '0' && b[i] <= '9' { has_digit = true; i += 1u64 }
+    if i < b.len() && b[i] == '.' {
+        i += 1u64
+        while i < b.len() && b[i] >= '0' && b[i] <= '9' { has_digit = true; i += 1u64 }
+    }
+    if has_digit && i < b.len() && (b[i] == 'e' || b[i] == 'E') {
+        let save = i
+        i += 1u64
+        if i < b.len() && (b[i] == '+' || b[i] == '-') { i += 1u64 }
+        let exp_d = false
+        while i < b.len() && b[i] >= '0' && b[i] <= '9' { exp_d = true; i += 1u64 }
+        if !exp_d { i = save }
+    }
+    let num_v: view str = s[0..i]
+    let suf_v: view str = s[i..b.len()]
+    (num_v.to_owned(), suf_v.to_owned().trim())
+}
+
+pub fn param_text_to_value(p: mud.Param, text: str) -> Option<f64> {
+    let trimmed = text.trim()
+    if trimmed.is_empty() { return .None }
+    let lower = mud_core.ascii_lower(trimmed)
+    if p.unit == .Bool {
+        if lower == "on" || lower == "true" || lower == "1" || lower == "yes" { return .Some(1.0) }
+        if lower == "off" || lower == "false" || lower == "0" || lower == "no" { return .Some(0.0) }
+        return .None
+    }
+    if !p.choices.is_empty() {
+        for i in 0..p.choices.len() {
+            if mud_core.ascii_lower(p.choices[i].label) == lower {
+                return .Some(i.to_f64())
+            }
+        }
+        let parsed: Option<f64> = try { .Some(std.num.parse_f64(trimmed)?) } catch { _ => .None }
+        if parsed is .Some(n) && std.f64.is_finite(n) {
+            return .Some(std.f64.clamp(std.f64.round(n), 0.0, (p.choices.len() - 1u64).to_f64()))
+        }
+        return .None
+    }
+    let (num_str, suffix) = strip_numeric_prefix(trimmed)
+    if num_str.is_empty() { return .None }
+    let raw: f64 = try { std.num.parse_f64(num_str)? } catch { _ => return .None }
+    if !std.f64.is_finite(raw) { return .None }
+    let suf = mud_core.ascii_lower(suffix)
+    let scaled = match p.unit {
+        .Hz => if suf == "khz" || suf == "k" { raw * 1000.0 } else { raw },
+        .Ms => if suf == "s" || suf == "sec" { raw * 1000.0 } else { raw },
+        .Sec => if suf == "ms" { raw * 0.001 } else { raw },
+        _ => raw,
+    }
+    .Some(std.f64.clamp(scaled, p.min_val.to_f64(), p.max_val.to_f64()))
+}
+
+pub fn bypass_text_to_value(text: str) -> Option<f64> {
+    let lo = mud_core.ascii_lower(text.trim())
+    if lo == "bypassed" || lo == "bypass" || lo == "on" || lo == "true" || lo == "1" { return .Some(1.0) }
+    if lo == "active" || lo == "off" || lo == "false" || lo == "0" { return .Some(0.0) }
+    .None
+}
+
+/// Chunked linear/logarithmic parameter ramp expander.
+/// Pre-allocates its scratch matrix in `prepare()` so `process()` performs zero heap allocations.
+/// Logarithmic ramps evaluate `ln`/`exp` only at `RAMP_CHUNK_SAMPLES` (16-sample) boundaries,
+/// interpolating linearly inside each chunk for RT audio safety.
+pub struct ParamRampExpander {
+    pub num_params: u64 = 0u64
+    pub max_frames: u64 = 0u64
+    is_log: [bool; 128] = [false; 128]
+    min_vals: [f64; 128] = [0.0; 128]
+    max_vals: [f64; 128] = [1.0; 128]
+    pub scratch: Vec<f32> = []
+    pub flat: [f32; 128] = [0.0f32; 128]
+}
+
+pub fn ParamRampExpander.new(spec: mud.PluginSpec) -> ParamRampExpander {
+    let np = if spec.params.len() > mud.MAX_PARAMS { mud.MAX_PARAMS } else { spec.params.len() }
+    let r = ParamRampExpander { num_params: np }
+    for i in 0..np {
+        let p = spec.params[i]
+        r.is_log[i] = p.logarithmic && p.min_val > 0.0f32 && p.max_val > p.min_val
+        r.min_vals[i] = p.min_val.to_f64()
+        r.max_vals[i] = p.max_val.to_f64()
+        r.flat[i] = p.default_val
+    }
+    r
+}
+
+/// Pre-allocate scratch buffer off the audio thread (in `activate`).
+pub fn ParamRampExpander.prepare(mut r: ParamRampExpander, max_frames: u64) {
+    let mf = if max_frames < 64u64 { 64u64 } else { max_frames }
+    r.max_frames = mf
+    let needed = mf * r.num_params
+    if r.scratch.len() < needed {
+        let extra = needed - r.scratch.len()
+        for _ in 0..extra { r.scratch.push(0.0f32) }
+    }
+}
+
+/// Expand a segment `[seg_start, seg_end)` for parameter `pi` from `v0` to `v1`
+/// into `r.scratch[frame * num_params + pi]` with zero heap allocation and no per-sample `log`/`exp`.
+pub fn ParamRampExpander.fill_segment(
+    mut r: ParamRampExpander,
+    pi: u64,
+    seg_start: u64,
+    seg_end: u64,
+    v0: f64,
+    v1: f64,
+) {
+    let np = r.num_params
+    if pi >= np || seg_end <= seg_start { return }
+    let len = seg_end - seg_start
+    if len == 1u64 || std.f64.abs(v1 - v0) <= 1.0e-12 {
+        let vf = v1.to_f32()
+        for f in seg_start..seg_end {
+            r.scratch[f * np + pi] = vf
+        }
+        return
+    }
+    let inv_len = 1.0 / len.to_f64()
+    if r.is_log[pi] && v0 > 0.0 && v1 > 0.0 {
+        let log_v0 = std.f64.ln(v0)
+        let log_span = std.f64.ln(v1) - log_v0
+        let pos = 0u64
+        let chunk_start_val = v0
+        while pos < len {
+            let chunk_end = if pos + RAMP_CHUNK_SAMPLES < len { pos + RAMP_CHUNK_SAMPLES } else { len }
+            let chunk_len = chunk_end - pos
+            let chunk_end_val = if chunk_end == len {
+                v1
+            } else {
+                std.f64.exp(log_v0 + log_span * (chunk_end.to_f64() * inv_len))
+            }
+            let dv = (chunk_end_val - chunk_start_val) / chunk_len.to_f64()
+            let cur = chunk_start_val
+            for k in 0..chunk_len {
+                r.scratch[(seg_start + pos + k) * np + pi] = cur.to_f32()
+                cur += dv
+            }
+            chunk_start_val = chunk_end_val
+            pos = chunk_end
+        }
+    } else {
+        let dv = (v1 - v0) * inv_len
+        let cur = v0
+        for f in seg_start..seg_end {
+            r.scratch[f * np + pi] = cur.to_f32()
+            cur += dv
+        }
+    }
+}
+
+/// Fill constant parameter `pi` across `[seg_start, seg_end)`.
+pub fn ParamRampExpander.fill_const(
+    mut r: ParamRampExpander,
+    pi: u64,
+    seg_start: u64,
+    seg_end: u64,
+    v: f64,
+) {
+    let np = r.num_params
+    if pi >= np || seg_end <= seg_start { return }
+    let vf = v.to_f32()
+    for f in seg_start..seg_end {
+        r.scratch[f * np + pi] = vf
+    }
+}

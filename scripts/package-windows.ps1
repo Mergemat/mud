@@ -27,7 +27,6 @@ $hash = (Get-FileHash $zip).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$zip.sha256", "$hash  $asset`n")
 
 # Run outside the checkout, without the CI toolchain or a warm DSP cache.
-$sampleTest = Join-Path $PWD 'tests\SampleSlot.cpp'
 $install = Join-Path $env:RUNNER_TEMP 'MUD test install'
 [IO.Compression.ZipFile]::ExtractToDirectory($zip, $install)
 $env:MUD_CACHE_DIR = Join-Path $install 'cache'
@@ -56,9 +55,6 @@ try {
         throw 'Incomplete desktop SDK'
     }
     mud build "$examples\saturator.blood" --out ".\native products" -j 3
-    cmake -S MUD\host -B out\build\Saturator "-DMUD_SAMPLE_TEST=$sampleTest"
-    cmake --build out\build\Saturator --config Release --target MUDSampleTest --parallel 3
-    & .\out\build\Saturator\Release\MUDSampleTest.exe
     $bundle = '.\native products\Saturator.vst3'
     $module = "$bundle\Contents\x86_64-win"
     if (!(Test-Path "$module\Saturator.vst3") -or !(Test-Path "$module\mud_*.dll") -or

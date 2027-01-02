@@ -422,6 +422,148 @@ pub fn build_project_artifact(
     (std.perf.now_ns() - t0).to_f64() / 1000000.0
 }
 
+fn find_sibling_pkg(sdk_dir: str, name: str) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
+    let parent = std.path.parent(sdk_dir) ?? "."
+    let cand = std.path.join(parent, name)
+    if std.sys.Fs.exists(std.path.join(cand, "package.blood")) ?? false {
+        return cand
+    }
+    fail mud_core.err("SDK", "cannot locate bundled '$name' Blood package next to '$sdk_dir'")
+}
+
+fn sync_pkg_tree(pkg_dir: str, dest_dir: str) needs { std.sys.Fs } fails { mud_core.MudError } {
+    let pkg_src = std.path.join(pkg_dir, "package.blood")
+    let pkg_txt = try { std.sys.Fs.read_text(pkg_src)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("SDK", "cannot read '$pkg_src'"),
+        std.Malformed { .. } => fail mud_core.err("SDK", "invalid UTF-8 in '$pkg_src'"),
+    }
+    mud_core.ensure_parent_dir(std.path.join(dest_dir, "package.blood"))?
+    write_if_changed(std.path.join(dest_dir, "package.blood"), pkg_txt)?
+    let dest_src = std.path.join(dest_dir, "src")
+    let files: Vec<SourceFile> = []
+    collect_blood_files(std.path.join(pkg_dir, "src"), "", mut files)?
+    let keep: Set<str> = Set.new()
+    for sf in files { keep.insert(sf.rel_path.clone()) }
+    if std.sys.Fs.exists(dest_src) ?? false {
+        prune_stale_dir(dest_src, "", keep)
+    }
+    for sf in files {
+        let out_p = std.path.join(dest_src, sf.rel_path)
+        mud_core.ensure_parent_dir(out_p)?
+        write_if_changed(out_p, sf.text)?
+    }
+}
+
+/// Stage a Blood workspace with `mud_core` + `mud` + `mud_plugin` + user plugin + `__mud_clap.blood`
+/// and build a self-contained pure-Blood CLAP runtime `staticlib` or `cdylib`.
+pub fn build_clap_artifact(
+    proj: PluginProject,
+    emit_kind: str,
+    out_path: str,
+    opt_level: str,
+) -> f64 needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let t0 = std.perf.now_ns()
+    let cdir = cache_dir()
+    mud_core.ensure_parent_dir(out_path)?
+    prune_products(std.path.join(cdir, "bin"), false, 512)
+
+    let blood_cache = std.path.join(cdir, "blood")
+    try { std.sys.Fs.make_dir_all(blood_cache)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("CACHE", "cannot create compiler cache '$blood_cache'")
+    }
+    let resolved_blood_cache = std.sys.Fs.resolve(blood_cache) ?? blood_cache
+
+    let ws_dir = ""
+    let slot = acquire_stage_slot(cdir, mut ws_dir)?
+    defer { release_stage_slot(move slot) }
+
+    let core_src = find_sibling_pkg(proj.sdk_dir, "mud_core")?
+    let plug_rt_src = find_sibling_pkg(proj.sdk_dir, "mud_plugin")?
+
+    write_if_changed(
+        std.path.join(ws_dir, "workspace.blood"),
+        "Workspace {\n    members: [\"mud_core\", \"mud\", \"mud_plugin\", \"plugin\"]\n}\n",
+    )?
+    sync_pkg_tree(core_src, std.path.join(ws_dir, "mud_core"))?
+    sync_sdk_tree(proj.sdk_dir, proj.sdk_hash, std.path.join(ws_dir, "mud"))?
+    sync_pkg_tree(plug_rt_src, std.path.join(ws_dir, "mud_plugin"))?
+
+    let plug_dir = std.path.join(ws_dir, "plugin")
+    let plug_src = std.path.join(plug_dir, "src")
+    write_if_changed(
+        std.path.join(plug_dir, "package.blood"),
+        "Package {\n    name: \"plugin\"\n    deps: [Dep { name: \"mud\" }, Dep { name: \"mud_plugin\" }]\n    ffi: Ffi { symbols: [\"mud_clap_*\"] }\n}\n",
+    )?
+    let keep_plug: Set<str> = Set.new()
+    for sf in proj.sources { keep_plug.insert(sf.rel_path.clone()) }
+    keep_plug.insert("__mud_clap.blood")
+    if std.sys.Fs.exists(plug_src) ?? false {
+        prune_stale_dir(plug_src, "", keep_plug)
+    }
+    for sf in proj.sources {
+        let dest = std.path.join(plug_src, sf.rel_path)
+        mud_core.ensure_parent_dir(dest)?
+        write_if_changed(dest, sf.text)?
+    }
+    write_if_changed(std.path.join(plug_src, "__mud_clap.blood"), proj.clap_abi_source)?
+
+    let dll = std.os.target() is .Windows && emit_kind == "cdylib"
+    let filename = if dll { "artifact.dll" } else { "artifact" }
+    let staged = std.path.join(ws_dir, filename)
+    std.sys.Fs.remove(staged) ?? ()
+    defer { std.sys.Fs.remove(staged) ?? () }
+
+    let cmd = compiler_command(resolved_blood_cache)
+    std.sys.in_dir(mut cmd, ws_dir)
+    std.sys.arg(mut cmd, "build")
+    std.sys.arg(mut cmd, "plugin")
+    std.sys.arg(mut cmd, "--emit")
+    std.sys.arg(mut cmd, emit_kind)
+    if opt_level == "dev" {
+        std.sys.arg(mut cmd, "--dev")
+    } else {
+        std.sys.arg(mut cmd, "--opt")
+        std.sys.arg(mut cmd, opt_level)
+    }
+    std.sys.arg(mut cmd, "-o")
+    std.sys.arg(mut cmd, filename)
+
+    let res = try { std.sys.run_bytes(cmd, 2 * 1024 * 1024)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("BUILD", "failed to launch '${cmd.program}' to compile CLAP plugin")
+    }
+    let ok = match res.status {
+        .Code(code) => code == 0u8,
+        _ => false,
+    }
+    if !ok {
+        let stderr_s = std.text.from_utf8_lossy(res.stderr).trim()
+        let stdout_s = std.text.from_utf8_lossy(res.stdout).trim()
+        let detail = if !stderr_s.is_empty() && !stdout_s.is_empty() { "$stderr_s\n$stdout_s" }
+            else if !stderr_s.is_empty() { stderr_s } else { stdout_s }
+        fail mud_core.err("BLOOD_BUILD", "Blood CLAP compilation failed:\n$detail")
+    }
+    try { let _ = std.sys.Fs.copy_file(staged, out_path)? } catch {
+        std.sys.IoError { .. } => fail mud_core.err("IO", "failed to copy compiled CLAP artifact to '$out_path'")
+    }
+    (std.perf.now_ns() - t0).to_f64() / 1000000.0
+}
+
+pub fn clap_runtime_hash(proj: PluginProject) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
+    let acc = std.bytes.Bytes.with_capacity(8192)
+    acc.push_str("MUD-CLAP-RT-v1\n")
+    acc.push_str(proj.source_hash)
+    acc.push_str("\n")
+    acc.push_str(proj.clap_abi_source)
+    let plug_rt_dir = find_sibling_pkg(proj.sdk_dir, "mud_plugin")?
+    let files: Vec<SourceFile> = []
+    collect_blood_files(std.path.join(plug_rt_dir, "src"), "", mut files)?
+    for sf in files {
+        acc.push_str("RT:${sf.rel_path}\n")
+        acc.push_str(sf.text)
+    }
+    mud_core.blake3_hex(std.bytes.Bytes.into_str(move acc) ?? "")
+}
+
 pub fn juce_cache() -> str needs { std.sys.Fs, std.sys.Env } {
     let dir = std.path.join(cache_dir(), "juce")
     prune_products(dir, true, 256)

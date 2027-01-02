@@ -1,0 +1,391 @@
+namespace mud_plugin
+
+// Comprehensive pure-Blood unit tests for `pkg/mud_plugin`:
+// - CLAP v1.2 lifecycle, audio/note ports, params value_to_text/text_to_value
+// - Sample-accurate parameter events & chunked linear/logarithmic ramp expansion
+// - Dynamic latency reporting & latency-matched dry bypass with smooth crossfade
+// - MIDI / CLAP note events (note on/off, MIDI CC, pitch bend, MIDI out)
+// - Clean UTF-8 JSON `mud.state` v1 round-trip & compatibility
+// - Pure-Blood PresetManager (atomic save/save_as/rename/delete/prev/next/init/copy/paste/rescan,
+//   sanitization, uniform `*` dirty tracking, CLAP preset_load)
+// - Lock-free SPSC AnalysisRing
+// - Headless & attached GUI hooks
+
+struct TestFx {
+    last_gain: f64 = 1.0
+}
+
+impl mud.Plugin for TestFx {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "TestFx",
+            code: "TstF",
+            vendor: "TestVendor",
+            version: "1.2.3",
+            kind: .Effect,
+            oversample: 1u64,
+            latency_samples: 8u64,
+            max_latency_samples: 16u64,
+            sidechains: 1u64,
+            observations: ["level"],
+            params: [
+                mud.Param.float("gain", 1.0, 0.0, 4.0, mud.ParamOpts { label: "Gain", smooth_ms: 0.0f32 }),
+                mud.Param.hz("cutoff", 1000.0, 100.0, 10000.0, mud.ParamOpts { label: "Cutoff", smooth_ms: 0.0f32, logarithmic: true }),
+                mud.Param.toggle("hi_lat", false, mud.ParamOpts { label: "High Latency", smooth_ms: 0.0f32 }),
+                mud.Param.choice("mode", "Clean", [mud.choice("Clean", 0.0f32), mud.choice("Warm", 1.0f32), mud.choice("Hot", 2.0f32)], mud.ParamOpts { label: "Mode", smooth_ms: 0.0f32 }),
+            ],
+        }
+    }
+
+    fn new() -> TestFx { TestFx {} }
+    fn prepare(mut _p: TestFx, _rate: f64) {}
+    fn reset(mut p: TestFx) { p.last_gain = 1.0 }
+
+    fn process(mut p: TestFx, mut ctx: mud.Frame) {
+        let g = ctx.param(0)
+        let hi_lat = ctx.param_bool(2)
+        if hi_lat { ctx.set_latency(16u64) } else { ctx.set_latency(8u64) }
+        p.last_gain = g
+        ctx.left = ctx.left * g
+        ctx.right = ctx.right * g
+        ctx.observe(0u64, g)
+    }
+}
+
+struct TestSynth {
+    phase: f64 = 0.0
+    sent_echo: bool = false
+}
+
+impl mud.Plugin for TestSynth {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "TestSynth",
+            code: "TstS",
+            vendor: "TestVendor",
+            version: "0.5.0",
+            kind: .Instrument,
+            midi_in: true,
+            midi_out: true,
+            tail_seconds: 1.5,
+            params: [
+                mud.Param.db("level", 0.0, -36.0, 0.0, mud.ParamOpts { label: "Level", smooth_ms: 0.0f32 }),
+            ],
+        }
+    }
+
+    fn new() -> TestSynth { TestSynth {} }
+    fn prepare(mut _p: TestSynth, _rate: f64) {}
+    fn reset(mut p: TestSynth) { p.phase = 0.0; p.sent_echo = false }
+
+    fn process(mut p: TestSynth, mut ctx: mud.Frame) {
+        let vel = ctx.note(60u64)
+        let bend = ctx.pitch_bend()
+        let cc1 = ctx.cc(1u64)
+        if vel > 0.0 {
+            if !p.sent_echo {
+                ctx.send_note(1u64, 72u64, 0.5)
+                p.sent_echo = true
+            }
+            let out = vel * (1.0 + 0.1 * bend + 0.1 * cc1)
+            ctx.left = out
+            ctx.right = out
+        } else {
+            p.sent_echo = false
+            ctx.left = 0.0
+            ctx.right = 0.0
+        }
+    }
+}
+
+test "clap lifecycle, audio/note ports, and parameter text formatting" {
+    let inst = ClapPluginInstance.create<TestFx>("", "")
+    assert(inst.init())
+    assert(inst.activate(48000.0, 1u32, 256u32))
+    assert(inst.start_processing())
+
+    // Audio ports: Effect with 1 sidechain => 2 inputs (Main In + Sidechain), 1 output (Main Out)
+    assert(inst.audio_ports_count(true) == 2u32)
+    assert(inst.audio_ports_count(false) == 1u32)
+    let main_in = inst.audio_ports_get(0u32, true)
+    assert(main_in is .Some(p) && p.channel_count == 2u32 && (p.flags & CLAP_AUDIO_PORT_IS_MAIN) != 0u32)
+    let sc_in = inst.audio_ports_get(1u32, true)
+    assert(sc_in is .Some(p) && p.channel_count == 2u32 && (p.flags & CLAP_AUDIO_PORT_IS_MAIN) == 0u32)
+
+    // Note ports: TestFx has no MIDI
+    assert(inst.note_ports_count(true) == 0u32)
+    assert(inst.note_ports_count(false) == 0u32)
+
+    // Params: 4 user params + 1 synthetic Bypass param
+    assert(inst.params_count() == 5u32)
+    let bypass_info = inst.params_get_info(4u32)
+    assert(bypass_info is .Some(bi) && bi.id == CLAP_BYPASS_PARAM_ID && (bi.flags & CLAP_PARAM_IS_BYPASS) != 0u32)
+
+    // value_to_text & text_to_value round-trip
+    let hz_txt = inst.params_value_to_text(1u32, 2400.0) ?? ""
+    assert(hz_txt == "2.40 kHz")
+    let parsed_hz = inst.params_text_to_value(1u32, "2.4 kHz") ?? 0.0
+    assert(std.f64.abs(parsed_hz - 2400.0) < 1.0e-3)
+
+    let mode_txt = inst.params_value_to_text(3u32, 1.0) ?? ""
+    assert(mode_txt == "Warm")
+    let parsed_mode = inst.params_text_to_value(3u32, "warm") ?? -1.0
+    assert(std.f64.abs(parsed_mode - 1.0) < 1.0e-6)
+
+    let bool_txt = inst.params_value_to_text(2u32, 1.0) ?? ""
+    assert(bool_txt == "On")
+    assert((inst.params_text_to_value(2u32, "off") ?? 1.0) == 0.0)
+
+    inst.stop_processing()
+    inst.deactivate()
+}
+
+test "chunked linear and logarithmic parameter ramp expansion" {
+    let spec = mud.Plugin.spec<TestFx>()
+    let ramps = ParamRampExpander.new(spec)
+    ramps.prepare(128u64)
+
+    // Logarithmic cutoff ramp: 100 Hz -> 10000 Hz over 64 samples (4 chunks of 16)
+    // Geometric midpoint at sample 32 must be sqrt(100 * 10000) = 1000 Hz!
+    ramps.fill_segment(1u64, 0u64, 64u64, 100.0, 10000.0)
+    let np = spec.params.len()
+    let at_0 = ramps.scratch[0u64 * np + 1u64]
+    let at_32 = ramps.scratch[32u64 * np + 1u64]
+    let at_63 = ramps.scratch[63u64 * np + 1u64]
+    assert(std.f32.abs(at_0 - 100.0f32) < 0.01f32)
+    assert(std.f32.abs(at_32 - 1000.0f32) < 1.0f32)
+    assert(at_63 > 9000.0f32 && at_63 < 10000.0f32)
+
+    // Sample-accurate CLAP_EVENT_PARAM_VALUE in process(): ramp gain from 1.0 to 3.0 by sample 32
+    let inst = ClapPluginInstance.create<TestFx>("", "")
+    assert(inst.activate(48000.0, 1u32, 128u32))
+    let l: Vec<f32> = []
+    let r: Vec<f32> = []
+    for _ in 0..64u64 { l.push(1.0f32); r.push(1.0f32) }
+    let empty: [f32; 0] = []
+    let evs: [ClapEvent; 1] = [
+        ClapEvent { time: 32u32, kind: CLAP_EVENT_PARAM_VALUE, param_id: 0u32, value: 3.0 },
+    ]
+    let out_evs: [ClapEvent; 4] = [ClapEvent {}; 4]
+    let out_n = 0u32
+    let status = inst.process(mut l, mut r, empty, empty, ClapTransport {}, evs, mut out_evs, mut out_n)
+    assert(status == CLAP_PROCESS_CONTINUE)
+    // Sample 0 starts at 1.0, midpoint sample 16 is ~2.0, sample 32+ is 3.0
+    assert(std.f32.abs(l[0] - 1.0f32) < 0.05f32)
+    assert(std.f32.abs(l[16] - 2.0f32) < 0.1f32)
+    assert(std.f32.abs(l[40] - 3.0f32) < 0.01f32)
+}
+
+test "dynamic latency reporting and latency-matched dry bypass" {
+    let inst = ClapPluginInstance.create<TestFx>("", "")
+    assert(inst.activate(48000.0, 1u32, 256u32))
+    assert(inst.latency_get() == 8u32)
+
+    // Enable bypass via CLAP_BYPASS_PARAM_ID flush and reset so crossfade starts settled in bypass
+    let byp_ev: [ClapEvent; 1] = [
+        ClapEvent { time: 0u32, kind: CLAP_EVENT_PARAM_VALUE, param_id: CLAP_BYPASS_PARAM_ID, value: 1.0 },
+    ]
+    inst.params_flush(byp_ev)
+    inst.reset()
+
+    // Send impulse at sample 0 with gain=4.0; bypassed dry output must appear at sample 8 with amplitude 1.0!
+    let l: Vec<f32> = []
+    let r: Vec<f32> = []
+    for i in 0..32u64 {
+        let s = if i == 0u64 { 1.0f32 } else { 0.0f32 }
+        l.push(s)
+        r.push(s)
+    }
+    let empty: [f32; 0] = []
+    let no_evs: [ClapEvent; 0] = []
+    let out_evs: [ClapEvent; 4] = [ClapEvent {}; 4]
+    let out_n = 0u32
+    let _ = inst.process(mut l, mut r, empty, empty, ClapTransport {}, no_evs, mut out_evs, mut out_n)
+    assert(std.f32.abs(l[0]) < 1.0e-5f32)
+    assert(std.f32.abs(l[8] - 1.0f32) < 1.0e-5f32)
+
+    // Switch hi_lat toggle on -> dynamic latency changes from 8 to 16
+    let lat_ev: [ClapEvent; 2] = [
+        ClapEvent { time: 0u32, kind: CLAP_EVENT_PARAM_VALUE, param_id: CLAP_BYPASS_PARAM_ID, value: 0.0 },
+        ClapEvent { time: 0u32, kind: CLAP_EVENT_PARAM_VALUE, param_id: 2u32, value: 1.0 },
+    ]
+    let _ = inst.process(mut l, mut r, empty, empty, ClapTransport {}, lat_ev, mut out_evs, mut out_n)
+    assert(inst.latency_get() == 16u32)
+    assert(inst.take_latency_changed())
+    assert(!inst.take_latency_changed())
+}
+
+test "MIDI note events, sample-accurate triggers, and MIDI out" {
+    let inst = ClapPluginInstance.create<TestSynth>("", "")
+    assert(inst.audio_ports_count(true) == 0u32)
+    assert(inst.audio_ports_count(false) == 1u32)
+    assert(inst.note_ports_count(true) == 1u32)
+    assert(inst.note_ports_count(false) == 1u32)
+    assert(inst.activate(48000.0, 1u32, 128u32))
+    assert(inst.tail_get() == 72000u32)
+
+    let l: Vec<f32> = []
+    let r: Vec<f32> = []
+    for _ in 0..64u64 { l.push(0.0f32); r.push(0.0f32) }
+    let empty: [f32; 0] = []
+    let evs: [ClapEvent; 2] = [
+        ClapEvent { time: 16u32, kind: CLAP_EVENT_NOTE_ON, key: 60i16, value: 0.8 },
+        ClapEvent { time: 48u32, kind: CLAP_EVENT_NOTE_OFF, key: 60i16, value: 0.0 },
+    ]
+    let out_evs: [ClapEvent; 8] = [ClapEvent {}; 8]
+    let out_n = 0u32
+    let _ = inst.process(mut l, mut r, empty, empty, ClapTransport {}, evs, mut out_evs, mut out_n)
+
+    // Silent before sample 16, active [16, 48), silent [48, 64)
+    assert(std.f32.abs(l[15]) < 1.0e-6f32)
+    assert(std.f32.abs(l[16] - 0.8f32) < 1.0e-5f32)
+    assert(std.f32.abs(l[47] - 0.8f32) < 1.0e-5f32)
+    assert(std.f32.abs(l[48]) < 1.0e-6f32)
+    // Outgoing MIDI note echo was captured at sample 16!
+    assert(out_n == 1u32)
+    assert(out_evs[0].time == 16u32)
+    assert(out_evs[0].midi_data[0] == 0x90u8 && out_evs[0].midi_data[1] == 72u8)
+
+    // Out-of-order event timestamps must never hang or corrupt audio!
+    let unsorted: [ClapEvent; 2] = [
+        ClapEvent { time: 32u32, kind: CLAP_EVENT_PARAM_VALUE, param_id: 0u32, value: -6.0 },
+        ClapEvent { time: 0u32, kind: CLAP_EVENT_NOTE_ON, key: 60i16, value: 0.5 },
+    ]
+    let st = inst.process(mut l, mut r, empty, empty, ClapTransport {}, unsorted, mut out_evs, mut out_n)
+    assert(st == CLAP_PROCESS_CONTINUE)
+}
+
+test "UTF-8 JSON mud.state v1 round-trip and compatibility" {
+    let inst = ClapPluginInstance.create<TestFx>("", "")
+    let evs: [ClapEvent; 4] = [
+        ClapEvent { time: 0u32, kind: CLAP_EVENT_PARAM_VALUE, param_id: 0u32, value: 2.5 },
+        ClapEvent { time: 0u32, kind: CLAP_EVENT_PARAM_VALUE, param_id: 1u32, value: 440.0 },
+        ClapEvent { time: 0u32, kind: CLAP_EVENT_PARAM_VALUE, param_id: 3u32, value: 2.0 },
+        ClapEvent { time: 0u32, kind: CLAP_EVENT_PARAM_VALUE, param_id: CLAP_BYPASS_PARAM_ID, value: 1.0 },
+    ]
+    inst.params_flush(evs)
+    inst.session_json = "{\"zoom\":2}"
+    let json = inst.save_state_json()
+    assert(json.contains("\"format\": \"mud.state\""))
+    assert(json.contains("\"mode\": \"Hot\""))
+
+    let restored = ClapPluginInstance.create<TestFx>("", "")
+    assert(restored.load_state_json(json))
+    assert(std.f64.abs((restored.params_get_value(0u32) ?? 0.0) - 2.5) < 1.0e-4)
+    assert(std.f64.abs((restored.params_get_value(1u32) ?? 0.0) - 440.0) < 1.0e-2)
+    assert(std.f64.abs((restored.params_get_value(3u32) ?? 0.0) - 2.0) < 1.0e-4)
+    assert(restored.bypassed)
+    assert(restored.session_json == "{\"zoom\":2}")
+
+    // Wrong plugin code is rejected
+    let bad = json.replace("\"TstF\"", "\"NOPE\"")
+    assert(!restored.load_state_json(bad))
+}
+
+test "PresetManager atomic save, rename, delete, dirty tracking, and sanitization" {
+    assert(sanitize_segment("CON.mudpreset", false) == "_CON.mudpreset")
+    assert(sanitize_segment("  bad/name:here*  ", false) == "bad_name_here_")
+    assert(sanitize_category("../Analog\\Tape//Sub") == "Analog/Tape/Sub")
+
+    let spec = mud.Plugin.spec<TestFx>()
+    let warm_json = encode_mudpreset_json(spec, "Warm", "Analog", "MUD", ["warm"], "note", [2.0f32, 1200.0f32, 0.0f32, 1.0f32])
+    let factory_json = "[$warm_json]"
+
+    provide { std.sys.SystemFs } {
+        let seed = std.sys.Fs.temp_seed("mud_preset_test")
+        let tmp_dir = std.os.temp_name("/tmp", "mud_presets", seed.0, seed.1)
+        std.sys.Fs.make_dir_all(tmp_dir)?
+        defer { std.sys.Fs.remove_tree(tmp_dir) ?? () }
+
+        let mgr = PresetManager.new(spec, factory_json, tmp_dir)
+        assert(mgr.count() == 2u64) // Init + Warm
+        let live = mgr.load_init()
+        assert(!mgr.is_dirty(live))
+        assert(mgr.display_label(live) == "Init")
+
+        // Mutating a param sets uniform `*` dirty tracking
+        live[0] = 3.25f32
+        assert(mgr.is_dirty(live))
+        assert(mgr.display_label(live) == "Init*")
+
+        // Save on Init must require Save As
+        assert(mgr.save(live) == .NeedsSaveAs)
+
+        // Save As writes atomically via temp+fsync+rename
+        assert(mgr.save_as("My Lead", "Custom/Synth", "Alice", "Punchy", live, false) == .Saved)
+        assert(mgr.count() == 3u64)
+        assert(!mgr.is_dirty(live))
+        assert(mgr.display_label(live) == "My Lead")
+        assert(mgr.save_as("My Lead", "Custom/Synth", "Alice", "", live, false) == .AlreadyExists)
+
+        // Update + Save in place
+        live[0] = 1.75f32
+        assert(mgr.display_label(live) == "My Lead*")
+        assert(mgr.save(live) == .Saved)
+        assert(mgr.display_label(live) == "My Lead")
+
+        // Rename atomically moves the file
+        let old_path = mgr.active.file_path.clone()
+        assert(mgr.rename_active("Renamed Lead", "Leads", live, false) == .Saved)
+        assert(!(std.sys.Fs.exists(old_path) ?? true))
+        assert(std.sys.Fs.exists(mgr.active.file_path) ?? false)
+        assert(mgr.display_label(live) == "Renamed Lead")
+
+        // Prev / Next browsing wraps around Init -> Factory -> User
+        let prev_vals = mgr.prev()
+        assert(mgr.active.name == "Warm")
+        assert(std.f32.abs(prev_vals[0] - 2.0f32) < 1.0e-4f32)
+        let next_vals = mgr.next()
+        assert(mgr.active.name == "Renamed Lead")
+        assert(std.f32.abs(next_vals[0] - 1.75f32) < 1.0e-4f32)
+
+        // Copy / Paste JSON round-trip
+        let clip = mgr.copy_json(next_vals)
+        let pasted = mgr.paste_json(clip)
+        assert(pasted is .Some(pv) && std.f32.abs(pv[0] - 1.75f32) < 1.0e-4f32)
+
+        // CLAP preset_load from plugin embedded factory location
+        let loaded_factory = mgr.load_clap_location(CLAP_PRESET_LOCATION_PLUGIN, "", "factory:Analog/Warm")
+        assert(loaded_factory is .Some(fv) && std.f32.abs(fv[0] - 2.0f32) < 1.0e-4f32)
+
+        // Reload user preset and delete it
+        let _ = mgr.load_by_id("user:Leads/Renamed Lead")
+        let del_path = mgr.active.file_path.clone()
+        assert(mgr.delete_active())
+        assert(!(std.sys.Fs.exists(del_path) ?? true))
+        assert(mgr.count() == 2u64)
+        assert(mgr.active.scope == .Init)
+    }
+}
+
+test "lock-free SPSC AnalysisRing push, pop, overflow, and GUI headless fallback" {
+    let ring = AnalysisRing.new()
+    assert(ring.available() == 0u64)
+    assert(ring.try_pop().is_none())
+
+    for i in 0..ANALYSIS_SLOTS {
+        let s = AnalysisSnapshot {
+            out_peak_l: (i.to_f32() + 1.0f32) * 0.05f32,
+            seq: i.to_u32() + 1u32,
+            obs_count: 1u32,
+            wave_count: 2u32,
+        }
+        s.observations[0] = i.to_f32()
+        s.wave_l[0] = 0.25f32
+        s.wave_r[1] = -0.25f32
+        assert(ring.try_push(s))
+    }
+    // Ring is full: extra push drops cleanly without blocking
+    assert(!ring.try_push(AnalysisSnapshot { seq: 999u32 }))
+    assert(ring.dropped_count() == 1u64)
+
+    let latest = ring.pop_latest()
+    assert(latest is .Some(s) && s.seq == ANALYSIS_SLOTS.to_u32() && std.f32.abs(s.wave_r[1] + 0.25f32) < 1.0e-6f32)
+    assert(ring.available() == 0u64)
+
+    // Headless GUI state fallback vs attached callbacks
+    let gui = GuiState {}
+    assert(!gui.is_attached())
+    gui.attach(ClapGuiCallbacks { attached: 1u32, default_width: 800u32, default_height: 480u32 })
+    assert(gui.is_attached() && gui.width == 800u32 && gui.height == 480u32)
+}

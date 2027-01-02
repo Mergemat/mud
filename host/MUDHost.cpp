@@ -12,9 +12,6 @@
 #include "plugin.hpp"
 #include "MUDPresets.h"
 #include "Automation.hpp"
-#ifdef MUD_HAS_SAMPLE
- #include "SampleSlot.hpp"
-#endif
 #include "NativeAnalysis.hpp"
 #include "Observations.hpp"
 
@@ -81,10 +78,6 @@ public:
         }
 #endif
         buses = buses.withOutput("Output", AudioChannelSet::stereo(), true);
-#ifdef MUD_STEMS
-        for (auto* name : stemNames)
-            buses = buses.withOutput(String(name), AudioChannelSet::stereo(), false);
-#endif
         return buses;
     }
     Processor() : AudioProcessor(routing()) {
@@ -118,9 +111,6 @@ public:
     }
 #endif
     bool acceptsMidi() const override { return JucePlugin_WantsMidiInput != 0; }
-#ifdef MUD_MPE
-    bool supportsMPE() const override { return true; }
-#endif
 #if JucePlugin_ProducesMidiOutput
     Kernel::MidiOutput outgoing;
     bool releaseKeys=false;
@@ -149,9 +139,6 @@ public:
     unsigned presetRevision() const noexcept { return presets.getRevision(); }
     String presetLabel() const { return presets.displayLabel(currentValues()); }
     PresetManager presets { String::fromUTF8(MUDPresets::presets_json, MUDPresets::presets_jsonSize) };
-#ifdef MUD_HAS_SAMPLE
-    SampleSlot samples;
-#endif
 #ifdef MUD_SHADER
     // Stable layer order in the embedded scene. No GPU work at audio startup.
     std::vector<std::shared_ptr<struct ShaderProgram>> shaderPrograms;
@@ -170,19 +157,7 @@ public:
         }
 #endif
         const auto& main = layout.getMainOutputChannelSet();
-#ifdef MUD_STEMS
-        if (layout.outputBuses.size() != MUD_STEMS+1) return false;
-        for (int i=1; i<=MUD_STEMS; ++i) {
-            const auto& bus = layout.outputBuses.getReference(i);
-            if (!bus.isDisabled() && bus!=main) return false;
-        }
-#endif
-        return (main == AudioChannelSet::mono() || main == AudioChannelSet::stereo()
-#ifdef MUD_SURROUND
-            || main == AudioChannelSet::quadraphonic() || main == AudioChannelSet::create5point1()
-            || main == AudioChannelSet::create7point1() || main == AudioChannelSet::create7point1point4()
-#endif
-        )
+        return (main == AudioChannelSet::mono() || main == AudioChannelSet::stereo())
 #ifdef MUD_OUTPUT_ONLY
             && layout.inputBuses.isEmpty();
 #else
@@ -203,16 +178,6 @@ public:
         if (!std::isfinite(rate) || rate < 1 || rate > 768000) return;
         try {
             mainPair.prepare(rate);
-#ifdef MUD_SURROUND
-            // Prepare independent DSP and bypass history for each additional
-            // pair. No surround allocation or processing on mono/stereo tracks.
-            surround.clear();
-            for (int ch=2; ch<getMainBusNumOutputChannels(); ch+=2) {
-                auto pair = std::make_unique<Pair>();
-                pair->prepare(rate);
-                surround.push_back(std::move(pair));
-            }
-#endif
         } catch (const std::bad_alloc&) {
             // Keep the bus in pass-through if the requested delay memory cannot
             // be prepared. Never propagate an allocation exception into a DAW.
@@ -236,9 +201,6 @@ public:
 #endif
         if (prepared) {
             mainPair.reset();
-#ifdef MUD_SURROUND
-            for (auto& pair : surround) pair->reset();
-#endif
         }
         spectrum.reset();
     }
@@ -264,11 +226,7 @@ public:
         const auto savedSession = session();
         const bool hasBypass = auBypass != nullptr;
         const bool bypassVal = hasBypass && auBypass->get();
-       #ifdef MUD_HAS_SAMPLE
-        const auto sampleRef = samples.reference();
-       #else
         const String sampleRef;
-       #endif
         const auto utf8 = presets.serializeDawState(live, savedSession, hasBypass, bypassVal, sampleRef);
         dest.replaceAll(utf8.toRawUTF8(), utf8.getNumBytesAsUTF8());
     }
@@ -283,11 +241,7 @@ public:
         String sampleRef;
         if (!presets.deserializeDawState(text, restored, restoredSession, hasBypass, bypassVal, sampleRef))
             return;
-       #ifdef MUD_HAS_SAMPLE
-        samples.restore(sampleRef);
-       #else
         ignoreUnused(sampleRef);
-       #endif
         {
             const Batch transaction(*this);
             if (auBypass && hasBypass) auBypass->restore(bypassVal);
@@ -354,9 +308,6 @@ private:
 #ifdef MUD_OUTPUT_ONLY
         buffer.clear();
 #endif
-#ifdef MUD_HAS_SAMPLE
-        SampleSlot::Block clip(samples,kernel,isNonRealtime());
-#endif
         // Capture the playhead once. MIDI and automation splits must not
         // restart the song clock at the beginning of the host block.
         double bpm = 0.0;
@@ -387,12 +338,6 @@ private:
         const bool hasTempo = bpm >= 1.0 && bpm <= 1000.0;
         kernel.setTempo(bpm, hasTempo);
         kernel.setTransport(time);
-#ifdef MUD_SURROUND
-        for (auto& pair : surround) {
-            pair->dsp.setTempo(bpm, hasTempo);
-            pair->dsp.setTransport(time);
-        }
-#endif
         hostBpm.store(hasTempo ? static_cast<float>(bpm) : 0.f, std::memory_order_relaxed);
 #if JucePlugin_ProducesMidiOutput
         outgoing.begin();
@@ -454,9 +399,6 @@ private:
     void process(AudioBuffer<float>& buffer, bool bypassed, int offset, int count) noexcept {
         if (count <= 0 || buffer.getNumChannels() == 0) return;
         if (!prepared) {
-#ifdef MUD_STEMS
-            for (int i=getMainBusNumOutputChannels(); i<getTotalNumOutputChannels(); ++i) buffer.clear(i,offset,count);
-#endif
             return;
         }
         ScopedNoDenormals noDenormals;
@@ -481,9 +423,6 @@ private:
         // A bounce may override the live selection without changing the
         // host parameter, preset or automation lane.
         kernel.setOffline(isNonRealtime());
-#ifdef MUD_SURROUND
-        for (auto& pair : surround) pair->dsp.setOffline(isNonRealtime());
-#endif
         auto* left = buffer.getWritePointer(0, offset);
         auto* right = getMainBusNumOutputChannels() > 1 ? buffer.getWritePointer(1, offset) : nullptr;
 #ifdef MUD_SIDECHAIN
@@ -500,16 +439,6 @@ private:
             input += aux;
         }
 #endif
-#ifdef MUD_STEMS
-        int output = getMainBusNumOutputChannels();
-        for (int i=0; i<MUD_STEMS; ++i) {
-            const int channels = getChannelCountOfBus(false,i+1);
-            for (int c=0;c<2;++c) {
-                kernel.stems[i][c] = !bypassed && c<channels ? buffer.getWritePointer(output+c,offset) : nullptr;
-            }
-            output += channels;
-        }
-#endif
         spectrum.process(left, right, count, [&]() noexcept {
             mainPair.process(left, right, count, values, ramp, bypassed);
         });
@@ -518,27 +447,10 @@ private:
             if (nextLatency != activeLatency) {
                 activeLatency = nextLatency;
                 mainPair.setBypassLatency(activeLatency);
-#ifdef MUD_SURROUND
-                for (auto& pair : surround) pair->setBypassLatency(activeLatency);
-#endif
                 spectrum.latency = activeLatency;
                 setLatencySamples(activeLatency);
             }
         }
-#ifdef MUD_SURROUND
-        int ch = 2;
-        for (auto& pair : surround) {
-            if (ch+1>=buffer.getNumChannels()) break;
-            pair->process(buffer.getWritePointer(ch,offset), buffer.getWritePointer(ch+1,offset), count, values, ramp, bypassed);
-            ch += 2;
-        }
-#endif
-#ifdef MUD_STEMS
-        // These channels can also hold auxiliary inputs. Clear them only
-        // after advancing the wet processor during latency-matched bypass.
-        if (bypassed)
-            for (int i=getMainBusNumOutputChannels(); i<output; ++i) buffer.clear(i,offset,count);
-#endif
     }
 
     struct Pair {
@@ -615,9 +527,6 @@ private:
     std::unique_ptr<AUBypass> auBypass;
     Pair mainPair;
     Kernel& kernel = mainPair.dsp;
-#ifdef MUD_SURROUND
-    std::vector<std::unique_ptr<Pair>> surround;
-#endif
     int activeLatency = Kernel::latencySamples;
     bool prepared = false;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Processor)

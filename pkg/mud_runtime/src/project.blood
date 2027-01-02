@@ -15,6 +15,7 @@ pub struct PluginProject {
     pub plugin_type: str
     pub has_view: bool
     pub abi_source: str
+    pub clap_abi_source: str = ""
     pub source_hash: str
     pub sdk_hash: str = ""
     pub sdk_dir: str
@@ -184,6 +185,38 @@ fn generate_abi_shim(ns: str, ty: str, has_view: bool) -> str {
     out.push_str("@export(\"mud_kernel_midi_out\")\npub fn __mud_abi_midi_out(handle: u64, mut out: [u64]) -> i32 {\n    mud.abi_midi_out<$ty>(handle, mut out)\n}\n\n")
     out.push_str("@export(\"mud_kernel_reset_midi_out\")\npub fn __mud_abi_reset_midi_out(handle: u64) {\n    mud.abi_reset_midi_out<$ty>(handle)\n}\n\n")
     out.push_str("@export(\"mud_kernel_process\")\npub fn __mud_abi_process(\n    handle: u64,\n    mut left: [f32],\n    mut right: [f32],\n    params: [f32],\n    mut tap_l: [f32],\n    mut tap_r: [f32],\n    tap_index: i32,\n    side_l: [f32],\n    side_r: [f32],\n) -> u64 {\n    mud.abi_process<$ty>(handle, mut left, mut right, params, mut tap_l, mut tap_r, tap_index, side_l, side_r)\n}\n")
+    std.bytes.Bytes.into_str(move out) ?? ""
+}
+
+fn generate_clap_abi_shim(ns: str, ty: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(4096)
+    out.push_str("namespace $ns\n\n")
+    out.push_str("@export(\"mud_clap_create\")\npub fn __mud_clap_create(presets: [u8]) -> u64 {\n    provide { std.sys.SystemEnv, std.sys.SystemFs } {\n        mud_plugin.clap_abi_create<$ty>(presets)\n    }\n}\n\n")
+    out.push_str("@export(\"mud_clap_destroy\")\npub fn __mud_clap_destroy(handle: u64) {\n    mud_plugin.clap_abi_destroy<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_clap_init\")\npub fn __mud_clap_init(handle: u64) -> u32 {\n    mud_plugin.clap_abi_init<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_clap_activate\")\npub fn __mud_clap_activate(handle: u64, rate: f64, min_f: u32, max_f: u32) -> u32 {\n    mud_plugin.clap_abi_activate<$ty>(handle, rate, min_f, max_f)\n}\n\n")
+    out.push_str("@export(\"mud_clap_deactivate\")\npub fn __mud_clap_deactivate(handle: u64) {\n    mud_plugin.clap_abi_deactivate<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_clap_start_processing\")\npub fn __mud_clap_start_processing(handle: u64) -> u32 {\n    mud_plugin.clap_abi_start_processing<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_clap_stop_processing\")\npub fn __mud_clap_stop_processing(handle: u64) {\n    mud_plugin.clap_abi_stop_processing<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_clap_reset\")\npub fn __mud_clap_reset(handle: u64) {\n    mud_plugin.clap_abi_reset<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_clap_process\")\npub fn __mud_clap_process(\n    handle: u64,\n    mut left: [f32],\n    mut right: [f32],\n    side_l: [f32],\n    side_r: [f32],\n    transport: mud_plugin.ClapTransport,\n    in_events: [mud_plugin.ClapEvent],\n    mut out_events: [mud_plugin.ClapEvent],\n    mut out_event_count: u32,\n) -> i32 {\n    mud_plugin.clap_abi_process<$ty>(handle, mut left, mut right, side_l, side_r, transport, in_events, mut out_events, mut out_event_count)\n}\n\n")
+    out.push_str("@export(\"mud_clap_audio_ports_count\")\npub fn __mud_clap_audio_ports_count(handle: u64, is_input: u32) -> u32 {\n    mud_plugin.clap_abi_audio_ports_count<$ty>(handle, is_input)\n}\n\n")
+    out.push_str("@export(\"mud_clap_audio_ports_get\")\npub fn __mud_clap_audio_ports_get(handle: u64, index: u32, is_input: u32, mut info: mud_plugin.ClapAudioPortInfo) -> u32 {\n    mud_plugin.clap_abi_audio_ports_get<$ty>(handle, index, is_input, mut info)\n}\n\n")
+    out.push_str("@export(\"mud_clap_note_ports_count\")\npub fn __mud_clap_note_ports_count(handle: u64, is_input: u32) -> u32 {\n    mud_plugin.clap_abi_note_ports_count<$ty>(handle, is_input)\n}\n\n")
+    out.push_str("@export(\"mud_clap_note_ports_get\")\npub fn __mud_clap_note_ports_get(handle: u64, index: u32, is_input: u32, mut info: mud_plugin.ClapNotePortInfo) -> u32 {\n    mud_plugin.clap_abi_note_ports_get<$ty>(handle, index, is_input, mut info)\n}\n\n")
+    out.push_str("@export(\"mud_clap_params_count\")\npub fn __mud_clap_params_count(handle: u64) -> u32 {\n    mud_plugin.clap_abi_params_count<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_clap_params_get_info\")\npub fn __mud_clap_params_get_info(handle: u64, index: u32, mut info: mud_plugin.ClapParamInfo) -> u32 {\n    mud_plugin.clap_abi_params_get_info<$ty>(handle, index, mut info)\n}\n\n")
+    out.push_str("@export(\"mud_clap_params_get_value\")\npub fn __mud_clap_params_get_value(handle: u64, param_id: u32, mut val: f64) -> u32 {\n    mud_plugin.clap_abi_params_get_value<$ty>(handle, param_id, mut val)\n}\n\n")
+    out.push_str("@export(\"mud_clap_params_value_to_text\")\npub fn __mud_clap_params_value_to_text(handle: u64, param_id: u32, value: f64, mut out_buf: [u8]) -> u32 {\n    mud_plugin.clap_abi_params_value_to_text<$ty>(handle, param_id, value, mut out_buf)\n}\n\n")
+    out.push_str("@export(\"mud_clap_params_text_to_value\")\npub fn __mud_clap_params_text_to_value(handle: u64, param_id: u32, text: [u8], mut out_val: f64) -> u32 {\n    mud_plugin.clap_abi_params_text_to_value<$ty>(handle, param_id, text, mut out_val)\n}\n\n")
+    out.push_str("@export(\"mud_clap_params_flush\")\npub fn __mud_clap_params_flush(handle: u64, events: [mud_plugin.ClapEvent]) {\n    mud_plugin.clap_abi_params_flush<$ty>(handle, events)\n}\n\n")
+    out.push_str("@export(\"mud_clap_latency_get\")\npub fn __mud_clap_latency_get(handle: u64) -> u32 {\n    mud_plugin.clap_abi_latency_get<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_clap_take_latency_changed\")\npub fn __mud_clap_take_latency_changed(handle: u64) -> u32 {\n    mud_plugin.clap_abi_take_latency_changed<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_clap_tail_get\")\npub fn __mud_clap_tail_get(handle: u64) -> u32 {\n    mud_plugin.clap_abi_tail_get<$ty>(handle)\n}\n\n")
+    out.push_str("@export(\"mud_clap_state_save\")\npub fn __mud_clap_state_save(handle: u64, mut buf: [u8]) -> u64 {\n    mud_plugin.clap_abi_state_save<$ty>(handle, mut buf)\n}\n\n")
+    out.push_str("@export(\"mud_clap_state_load\")\npub fn __mud_clap_state_load(handle: u64, data: [u8]) -> u32 {\n    mud_plugin.clap_abi_state_load<$ty>(handle, data)\n}\n\n")
+    out.push_str("@export(\"mud_clap_preset_load\")\npub fn __mud_clap_preset_load(handle: u64, loc_kind: u32, loc: [u8], key: [u8]) -> u32 {\n    provide { std.sys.SystemFs } {\n        mud_plugin.clap_abi_preset_load<$ty>(handle, loc_kind, loc, key)\n    }\n}\n\n")
+    out.push_str("@export(\"mud_clap_presets_discovery_json\")\npub fn __mud_clap_presets_discovery_json(handle: u64, mut buf: [u8]) -> u64 {\n    mud_plugin.clap_abi_presets_discovery_json<$ty>(handle, mut buf)\n}\n")
     std.bytes.Bytes.into_str(move out) ?? ""
 }
 
@@ -366,6 +399,7 @@ pub fn discover_project(target: str) -> PluginProject needs { std.sys.Env, std.s
 
     let (ns, ty, has_view) = scan_plugin_entry(sources)?
     let abi_source = generate_abi_shim(ns, ty, has_view)
+    let clap_abi_source = generate_clap_abi_shim(ns, ty)
     let sdk_dir = find_sdk_dir()?
     let (sdk_hash, source_hash) = hash_sdk_and_sources(sdk_dir, sources, abi_source)?
 
@@ -378,6 +412,7 @@ pub fn discover_project(target: str) -> PluginProject needs { std.sys.Env, std.s
         plugin_type: ty,
         has_view,
         abi_source,
+        clap_abi_source,
         source_hash,
         sdk_hash,
         sdk_dir,

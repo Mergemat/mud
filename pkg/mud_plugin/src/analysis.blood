@@ -1,0 +1,191 @@
+namespace mud_plugin
+
+// Lock-free SPSC analysis ring buffer (audio thread -> UI thread).
+// Zero heap allocations on push/pop; uses `std.sync.Atomic` with Acquire/Release
+// memory ordering and flat pre-allocated `Vec<Atomic<u32>>` slot storage.
+
+pub const ANALYSIS_SLOTS: u64 = 16u64
+pub const ANALYSIS_WAVE_LEN: u64 = 128u64
+pub const ANALYSIS_OBS_LEN: u64 = 64u64
+
+// Per-slot word layout (u32 words):
+//  0: in_peak_l (f32 bits)
+//  1: in_peak_r
+//  2: in_rms_l
+//  3: in_rms_r
+//  4: out_peak_l
+//  5: out_peak_r
+//  6: out_rms_l
+//  7: out_rms_r
+//  8: sample_rate (f32 bits)
+//  9: latency_samples (u32)
+// 10: bypassed (u32 0/1)
+// 11: obs_count (u32)
+// 12: wave_count (u32)
+// 13: note_mask_lo_lo (u32)
+// 14: note_mask_lo_hi (u32)
+// 15: note_mask_hi_lo (u32)
+// 16: note_mask_hi_hi (u32)
+// 17: seq (u32)
+// 18..82: observations[64] (f32 bits)
+// 82..210: wave_l[128] (f32 bits)
+// 210..338: wave_r[128] (f32 bits)
+const SLOT_HEADER_WORDS: u64 = 18u64
+const SLOT_OBS_OFF: u64 = 18u64
+const SLOT_WAVE_L_OFF: u64 = 82u64
+const SLOT_WAVE_R_OFF: u64 = 210u64
+const SLOT_STRIDE: u64 = 338u64
+
+@derive(Copy)
+pub struct AnalysisSnapshot {
+    pub in_peak_l: f32 = 0.0f32
+    pub in_peak_r: f32 = 0.0f32
+    pub in_rms_l: f32 = 0.0f32
+    pub in_rms_r: f32 = 0.0f32
+    pub out_peak_l: f32 = 0.0f32
+    pub out_peak_r: f32 = 0.0f32
+    pub out_rms_l: f32 = 0.0f32
+    pub out_rms_r: f32 = 0.0f32
+    pub sample_rate: f32 = 48000.0f32
+    pub latency_samples: u32 = 0u32
+    pub bypassed: u32 = 0u32
+    pub obs_count: u32 = 0u32
+    pub wave_count: u32 = 0u32
+    pub note_mask_lo: u64 = 0u64
+    pub note_mask_hi: u64 = 0u64
+    pub seq: u32 = 0u32
+    pub observations: [f32; 64] = [0.0f32; 64]
+    pub wave_l: [f32; 128] = [0.0f32; 128]
+    pub wave_r: [f32; 128] = [0.0f32; 128]
+}
+
+/// Lock-free Single-Producer Single-Consumer ring buffer.
+/// All methods take shared (`self`, not `mut self`) access via atomic loads/stores.
+pub struct AnalysisRing {
+    write_idx: std.sync.CachePadded<std.sync.Atomic<u64>>
+    read_idx: std.sync.CachePadded<std.sync.Atomic<u64>>
+    dropped: std.sync.Atomic<u64>
+    words: Vec<std.sync.Atomic<u32>>
+}
+
+pub fn AnalysisRing.new() -> AnalysisRing {
+    AnalysisRing {
+        write_idx: std.sync.CachePadded.new(std.sync.Atomic.new(0u64)),
+        read_idx: std.sync.CachePadded.new(std.sync.Atomic.new(0u64)),
+        dropped: std.sync.Atomic.new(0u64),
+        words: Vec.zeroed_atomic_u32(ANALYSIS_SLOTS * SLOT_STRIDE),
+    }
+}
+
+pub fn AnalysisRing.reset(r: AnalysisRing) {
+    r.write_idx.value.store(0u64, .Release)
+    r.read_idx.value.store(0u64, .Release)
+    r.dropped.store(0u64, .Relaxed)
+}
+
+pub fn AnalysisRing.available(r: AnalysisRing) -> u64 {
+    let w = r.write_idx.value.load(.Acquire)
+    let rd = r.read_idx.value.load(.Acquire)
+    w.wrapping_sub(rd)
+}
+
+pub fn AnalysisRing.dropped_count(r: AnalysisRing) -> u64 {
+    r.dropped.load(.Relaxed)
+}
+
+/// Producer (RT audio thread): push one snapshot without allocating or blocking.
+/// Returns `false` and increments `dropped` if the ring is full.
+pub fn AnalysisRing.try_push(r: AnalysisRing, snap: AnalysisSnapshot) -> bool {
+    let w = r.write_idx.value.load(.Relaxed)
+    let rd = r.read_idx.value.load(.Acquire)
+    if w.wrapping_sub(rd) >= ANALYSIS_SLOTS {
+        let _ = r.dropped.fetch_add(1u64, .Relaxed)
+        return false
+    }
+    let slot = w & (ANALYSIS_SLOTS - 1u64)
+    let base = slot * SLOT_STRIDE
+
+    r.words[base + 0u64].store(std.f32.to_bits(snap.in_peak_l), .Relaxed)
+    r.words[base + 1u64].store(std.f32.to_bits(snap.in_peak_r), .Relaxed)
+    r.words[base + 2u64].store(std.f32.to_bits(snap.in_rms_l), .Relaxed)
+    r.words[base + 3u64].store(std.f32.to_bits(snap.in_rms_r), .Relaxed)
+    r.words[base + 4u64].store(std.f32.to_bits(snap.out_peak_l), .Relaxed)
+    r.words[base + 5u64].store(std.f32.to_bits(snap.out_peak_r), .Relaxed)
+    r.words[base + 6u64].store(std.f32.to_bits(snap.out_rms_l), .Relaxed)
+    r.words[base + 7u64].store(std.f32.to_bits(snap.out_rms_r), .Relaxed)
+    r.words[base + 8u64].store(std.f32.to_bits(snap.sample_rate), .Relaxed)
+    r.words[base + 9u64].store(snap.latency_samples, .Relaxed)
+    r.words[base + 10u64].store(snap.bypassed, .Relaxed)
+    let oc = if snap.obs_count.to_u64() <= ANALYSIS_OBS_LEN { snap.obs_count } else { ANALYSIS_OBS_LEN.to_u32() }
+    let wc = if snap.wave_count.to_u64() <= ANALYSIS_WAVE_LEN { snap.wave_count } else { ANALYSIS_WAVE_LEN.to_u32() }
+    r.words[base + 11u64].store(oc, .Relaxed)
+    r.words[base + 12u64].store(wc, .Relaxed)
+    r.words[base + 13u64].store((snap.note_mask_lo & 0xFFFF_FFFFu64).to_u32(), .Relaxed)
+    r.words[base + 14u64].store((snap.note_mask_lo >> 32).to_u32(), .Relaxed)
+    r.words[base + 15u64].store((snap.note_mask_hi & 0xFFFF_FFFFu64).to_u32(), .Relaxed)
+    r.words[base + 16u64].store((snap.note_mask_hi >> 32).to_u32(), .Relaxed)
+    r.words[base + 17u64].store(snap.seq, .Relaxed)
+
+    for i in 0..oc.to_u64() {
+        r.words[base + SLOT_OBS_OFF + i].store(std.f32.to_bits(snap.observations[i]), .Relaxed)
+    }
+    for i in 0..wc.to_u64() {
+        r.words[base + SLOT_WAVE_L_OFF + i].store(std.f32.to_bits(snap.wave_l[i]), .Relaxed)
+        r.words[base + SLOT_WAVE_R_OFF + i].store(std.f32.to_bits(snap.wave_r[i]), .Relaxed)
+    }
+
+    r.write_idx.value.store(w.wrapping_add(1u64), .Release)
+    true
+}
+
+/// Consumer (UI thread): pop the oldest unread snapshot without blocking.
+pub fn AnalysisRing.try_pop(r: AnalysisRing) -> Option<AnalysisSnapshot> {
+    let rd = r.read_idx.value.load(.Relaxed)
+    let w = r.write_idx.value.load(.Acquire)
+    if rd == w { return .None }
+
+    let slot = rd & (ANALYSIS_SLOTS - 1u64)
+    let base = slot * SLOT_STRIDE
+    let snap = AnalysisSnapshot {
+        in_peak_l: std.f32.from_bits(r.words[base + 0u64].load(.Relaxed)),
+        in_peak_r: std.f32.from_bits(r.words[base + 1u64].load(.Relaxed)),
+        in_rms_l: std.f32.from_bits(r.words[base + 2u64].load(.Relaxed)),
+        in_rms_r: std.f32.from_bits(r.words[base + 3u64].load(.Relaxed)),
+        out_peak_l: std.f32.from_bits(r.words[base + 4u64].load(.Relaxed)),
+        out_peak_r: std.f32.from_bits(r.words[base + 5u64].load(.Relaxed)),
+        out_rms_l: std.f32.from_bits(r.words[base + 6u64].load(.Relaxed)),
+        out_rms_r: std.f32.from_bits(r.words[base + 7u64].load(.Relaxed)),
+        sample_rate: std.f32.from_bits(r.words[base + 8u64].load(.Relaxed)),
+        latency_samples: r.words[base + 9u64].load(.Relaxed),
+        bypassed: r.words[base + 10u64].load(.Relaxed),
+        obs_count: r.words[base + 11u64].load(.Relaxed),
+        wave_count: r.words[base + 12u64].load(.Relaxed),
+        note_mask_lo: r.words[base + 13u64].load(.Relaxed).to_u64() | (r.words[base + 14u64].load(.Relaxed).to_u64() << 32),
+        note_mask_hi: r.words[base + 15u64].load(.Relaxed).to_u64() | (r.words[base + 16u64].load(.Relaxed).to_u64() << 32),
+        seq: r.words[base + 17u64].load(.Relaxed),
+    }
+    let oc = if snap.obs_count.to_u64() <= ANALYSIS_OBS_LEN { snap.obs_count.to_u64() } else { ANALYSIS_OBS_LEN }
+    let wc = if snap.wave_count.to_u64() <= ANALYSIS_WAVE_LEN { snap.wave_count.to_u64() } else { ANALYSIS_WAVE_LEN }
+    for i in 0..oc {
+        snap.observations[i] = std.f32.from_bits(r.words[base + SLOT_OBS_OFF + i].load(.Relaxed))
+    }
+    for i in 0..wc {
+        snap.wave_l[i] = std.f32.from_bits(r.words[base + SLOT_WAVE_L_OFF + i].load(.Relaxed))
+        snap.wave_r[i] = std.f32.from_bits(r.words[base + SLOT_WAVE_R_OFF + i].load(.Relaxed))
+    }
+
+    r.read_idx.value.store(rd.wrapping_add(1u64), .Release)
+    .Some(snap)
+}
+
+/// Drain to the most recent snapshot (useful for UI timer ticks at 60Hz).
+pub fn AnalysisRing.pop_latest(r: AnalysisRing) -> Option<AnalysisSnapshot> {
+    let latest: Option<AnalysisSnapshot> = .None
+    loop {
+        match r.try_pop() {
+            .Some(s) => { latest = .Some(s) },
+            .None => break,
+        }
+    }
+    latest
+}

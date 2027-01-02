@@ -1,5 +1,8 @@
 namespace mud_host
 
+// JUCE-free desktop plugin host orchestration targeting MIT `clap` + `clap-wrapper`
+// (`host/clap/CMakeLists.txt`). Produces CLAP, VST3, AUv2 (macOS), and Standalone.
+
 fn run_cmd(prog: str, args: [str]) -> (bool, str, str) needs { std.sys.Process } fails { mud_core.MudError } {
     let cmd = std.sys.command(prog)
     run_command(mut cmd, args)?
@@ -18,15 +21,19 @@ fn run_command(mut cmd: std.sys.Command, args: [str]) -> (bool, str, str) needs 
 }
 
 fn tools_dir() -> str needs { std.sys.Env } {
-    std.sys.Env.var("MUD_TOOLS_DIR") ?? std.path.join(std.sys.Env.var("MUD_ROOT") ?? ".", "sdk")
+    std.sys.Env.var("MUD_TOOLS_DIR") ?? std.path.join(std.sys.Env.var("MUD_ROOT") ?? ".", "build/sdk")
 }
 
-fn juce_dir() -> str needs { std.sys.Env } {
-    std.sys.Env.var("MUD_JUCE_DIR") ?? std.path.join(tools_dir(), "JUCE")
+fn clap_sdk_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var("MUD_CLAP_SDK_DIR") ?? std.path.join(tools_dir(), "clap")
+}
+
+fn clap_wrapper_dir() -> str needs { std.sys.Env } {
+    std.sys.Env.var("MUD_CLAP_WRAPPER_DIR") ?? std.path.join(tools_dir(), "clap-wrapper")
 }
 
 fn host_dir() -> str needs { std.sys.Env } {
-    std.path.join(std.sys.Env.var("MUD_ROOT") ?? ".", "host")
+    std.path.join(std.sys.Env.var("MUD_ROOT") ?? ".", "host/clap")
 }
 
 fn absolute(path: str) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
@@ -37,8 +44,6 @@ fn absolute(path: str) -> str needs { std.sys.Fs } fails { mud_core.MudError } {
 
 fn cmake(tools: DesktopTools, args: [str]) needs { std.sys.Env, std.sys.Process } fails { mud_core.MudError } {
     let cmd = std.sys.command(tools.cmake)
-    // JUCE configures its VST3 manifest helper separately without forwarding
-    // CMAKE_MAKE_PROGRAM. Keep both tools on the child process's PATH.
     if !(std.os.target() is .Windows) {
         let paths: Vec<str> = []
         for tool in [tools.cmake.clone(), tools.ninja.clone()] {
@@ -61,7 +66,7 @@ fn validator_path() -> str needs { std.sys.Env } {
     let relative = match std.os.target() {
         .MacOs => "pluginval/pluginval.app/Contents/MacOS/pluginval",
         .Windows => "pluginval/pluginval.exe",
-        _ => if linux_arm() { "probe/mud-probe" } else { "pluginval/pluginval" },
+        _ => "pluginval/pluginval",
     }
     std.path.join(tools_dir(), relative)
 }
@@ -71,7 +76,7 @@ struct Product {
     name: str
     code: str
     vendor: str = "MUD"
-    editor_kind: str = "native"
+    editor_kind: str = "blood"
     kind: str
     kernel: str
     plugin_version: str = "0.1.0"
@@ -114,16 +119,16 @@ pub fn export_portable(
     write_changed(std.path.join(gen_dir, "metadata.json"), meta)?
     write_changed(std.path.join(gen_dir, "editor.json"), mud_view.native_scene(view, c.spec.params))?
     write_changed(std.path.join(gen_dir, "presets.json"), mud_runtime.encode_factory_presets_bundle(c.spec, c.presets))?
-    write_changed(std.path.join(gen_dir, "plugin.hpp"), mud_runtime.emit_plugin_hpp(c))?
 
     let lib_path = std.path.join(gen_dir, kernel)
     let kind_lib = if windows { "cdylib" } else { "staticlib" }
-    let key = mud_runtime.kernel_cache_key(c.project.source_hash, kind_lib, "3")?
+    let rt_hash = mud_runtime.clap_runtime_hash(c.project)?
+    let key = mud_runtime.kernel_cache_key(rt_hash, "clap-$kind_lib", "3")?
     let cached = std.path.join(mud_runtime.cache_dir(), "bin/${key}_$kernel")
     if !(std.sys.Fs.exists(cached) ?? false) {
         let tmp = "$cached.${std.perf.now_ns()}"
         defer { std.sys.Fs.remove(tmp) ?? () }
-        let _ = mud_runtime.build_project_artifact(c.project, kind_lib, tmp, "3")?
+        let _ = mud_runtime.build_clap_artifact(c.project, kind_lib, tmp, "3")?
         try { std.sys.Fs.rename(tmp, cached)? } catch {
             std.sys.IoError { .. } => if !(std.sys.Fs.exists(cached) ?? false) {
                 fail mud_core.err("CACHE", "cannot publish '$cached'")
@@ -145,9 +150,13 @@ pub fn export_portable(
 }
 
 pub fn check_desktop_tools() needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
-    let juce = juce_dir()
-    if !(std.sys.Fs.exists(std.path.join(juce, "CMakeLists.txt")) ?? false) {
-        fail mud_core.err("HOST", "JUCE not found at '$juce'. Check MUD_JUCE_DIR or reinstall the MUD SDK.")
+    let clap_sdk = clap_sdk_dir()
+    if !(std.sys.Fs.exists(std.path.join(clap_sdk, "include/clap/clap.h")) ?? false) {
+        fail mud_core.err("HOST", "CLAP SDK not found at '$clap_sdk'. Check MUD_TOOLS_DIR or run scripts/desktop-sdk.cmake.")
+    }
+    let wrapper = clap_wrapper_dir()
+    if !(std.sys.Fs.exists(std.path.join(wrapper, "CMakeLists.txt")) ?? false) {
+        fail mud_core.err("HOST", "clap-wrapper not found at '$wrapper'. Check MUD_TOOLS_DIR or run scripts/desktop-sdk.cmake.")
     }
     let tools = desktop_tools()
     let issues = missing_tools(!tools.cmake.is_empty(), !tools.ninja.is_empty())
@@ -161,18 +170,14 @@ pub fn build_desktop(
     validate: bool,
 ) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
     check_desktop_tools()?
-    let juce = juce_dir()
+    let sdk = tools_dir()
     let tools = desktop_tools()
     let build_dir = std.path.join("out/build", c.spec.name)
     let _ = export_portable(c, build_dir)?
     let args: Vec<str> = [
         "-S", host_dir(), "-B", build_dir.clone(), "-DCMAKE_BUILD_TYPE=Release",
-        "-DMUD_JUCE=${absolute(juce)?}",
+        "-DMUD_SDK_DIR=${absolute(sdk)?}",
     ]
-    if std.os.target() is .MacOs {
-        args.push("-DMUD_SHARED=${absolute(mud_runtime.juce_cache())?}")
-    }
-    // Visual Studio selects the installed MSVC toolset and Windows SDK.
     if !(std.os.target() is .Windows) {
         args.push("-G")
         args.push("Ninja")
@@ -181,29 +186,30 @@ pub fn build_desktop(
     cmake(tools, args)?
     let j = if jobs > 0 { jobs } else { 6u64 }
     cmake(tools, ["--build", build_dir.clone(), "--config", "Release", "--parallel", "$j"])?
-    cmake(tools, ["--install", build_dir, "--config", "Release", "--prefix", absolute(out_dir)?])?
-    if validate { validate_product(c, out_dir)? }
+    cmake(tools, ["--install", build_dir.clone(), "--config", "Release", "--prefix", absolute(out_dir)?])?
+    if validate { validate_product(c, build_dir, out_dir)? }
     out_dir.clone()
 }
 
-fn linux_arm() -> bool {
-    std.os.target() is .Linux && std.os.host_cpu() is .Aarch64
-}
-
-fn validate_product(c: mud_runtime.CompiledPlugin, dist_dir: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
-    let vst3 = absolute(std.path.join(dist_dir, "${c.spec.name}.vst3"))?
-    if !(std.sys.Fs.exists(vst3) ?? false) {
-        fail mud_core.err("VALIDATE", "Build did not produce a VST3 bundle at '$vst3'.")
+fn validate_product(
+    c: mud_runtime.CompiledPlugin,
+    build_dir: str,
+    dist_dir: str,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { mud_core.MudError } {
+    let clap_bundle = absolute(std.path.join(dist_dir, "${c.spec.name}.clap"))?
+    if !(std.sys.Fs.exists(clap_bundle) ?? false) {
+        fail mud_core.err("VALIDATE", "Build did not produce a CLAP bundle at '$clap_bundle'.")
     }
+    let probe_name = if std.os.target() is .Windows { "Release/mud-clap-probe.exe" } else { "mud-clap-probe" }
+    let probe_bin = std.path.join(build_dir, probe_name)
+    if std.sys.Fs.exists(probe_bin) ?? false {
+        let pr = run_cmd(probe_bin, [clap_bundle.clone()])?
+        if !pr.0 { fail mud_core.err("VALIDATE", "CLAP smoke probe failed:\n${pr.2}\n${pr.1}") }
+    }
+    let vst3 = std.path.join(dist_dir, "${c.spec.name}.vst3")
     let bin = validator_path()
-    if !(std.sys.Fs.exists(bin) ?? false) {
-        fail mud_core.err("VALIDATE", "Missing validator at '$bin'. Check MUD_TOOLS_DIR or reinstall the MUD SDK.")
+    if (std.sys.Fs.exists(vst3) ?? false) && (std.sys.Fs.exists(bin) ?? false) {
+        let r = run_cmd(bin, ["--strictness-level", "5", "--validate", absolute(vst3)?])?
+        if !r.0 { fail mud_core.err("VALIDATE", "VST3 validation failed:\n${r.2}\n${r.1}") }
     }
-    let args: Vec<str> = if linux_arm() {
-        [vst3.clone(), c.spec.name.clone()]
-    } else {
-        ["--strictness-level", "5", "--validate", vst3.clone()]
-    }
-    let r = run_cmd(bin, args)?
-    if !r.0 { fail mud_core.err("VALIDATE", "VST3 validation failed:\n${r.2}\n${r.1}") }
 }

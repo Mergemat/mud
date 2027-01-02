@@ -1,0 +1,1003 @@
+namespace mud_plugin
+
+// Complete pure-Blood CLAP v1.2 plugin instance wrapping any `P: mud.Plugin`.
+// Handles lifecycle, audio/note ports, sample-accurate events + chunked linear/log
+// parameter ramps, dynamic latency + latency-matched dry bypass, JSON state v1,
+// PresetManager, lock-free SPSC analysis snapshots, and pluggable GUI callbacks.
+
+pub struct ClapPluginInstance<P> {
+    pub spec: mud.PluginSpec
+    pub runner: mud.Runner<P>
+    pub initialized: bool = false
+    pub active: bool = false
+    pub processing: bool = false
+    pub sample_rate: f64 = 48000.0
+    pub max_frames: u64 = 512u64
+
+    // Live parameter values in DSP plain space + CLAP modulation offsets
+    pub param_count: u64 = 0u64
+    pub param_values: [f64; 128] = [0.0; 128]
+    pub param_mods: [f64; 128] = [0.0; 128]
+    pub bypassed: bool = false
+
+    // RT pre-allocated helpers (allocated in `activate()`, zero allocs in `process()`)
+    pub ramps: ParamRampExpander = ParamRampExpander {}
+    pub bypass_line: BypassDelayLine = BypassDelayLine {}
+    pub current_latency: u32 = 0u32
+    pub latency_changed: bool = false
+
+    // Pre-allocated MIDI/analysis scratch
+    midi_out_scratch: Vec<u64> = []
+    obs_scratch: [f32; 64] = [0.0f32; 64]
+    note_mask_lo: u64 = 0u64
+    note_mask_hi: u64 = 0u64
+    analysis_seq: u32 = 0u32
+    pub analysis: AnalysisRing
+
+    // Presets, session JSON, and pluggable GUI hooks
+    pub presets: PresetManager
+    pub session_json: str = "{}"
+    pub gui: GuiState = GuiState {}
+}
+
+pub fn ClapPluginInstance.create<P: mud.Plugin + std.Storable>(
+    factory_presets_json: str,
+    user_presets_dir: str,
+) -> ClapPluginInstance<P> {
+    let spec = mud.Plugin.spec<P>()
+    let np = if spec.params.len() > mud.MAX_PARAMS { mud.MAX_PARAMS } else { spec.params.len() }
+    let init_lat = mud.abi_latency<P>(48000.0)
+    let midi_cap = if spec.midi_out { mud.MAX_MIDI_OUT * 2u64 } else { 0u64 }
+    let midi_scratch: Vec<u64> = Vec.with_capacity(midi_cap)
+    for _ in 0..midi_cap { midi_scratch.push(0u64) }
+
+    let inst = ClapPluginInstance<P> {
+        spec: spec.clone(),
+        runner: mud.Runner.create<P>(48000.0),
+        param_count: np,
+        ramps: ParamRampExpander.new(spec),
+        bypass_line: BypassDelayLine.new(),
+        current_latency: if init_lat > 0i32 { init_lat.to_u32() } else { 0u32 },
+        midi_out_scratch: move midi_scratch,
+        analysis: AnalysisRing.new(),
+        presets: PresetManager.new(spec, factory_presets_json, user_presets_dir),
+    }
+    for i in 0..np {
+        inst.param_values[i] = inst.spec.params[i].default_val.to_f64()
+        inst.param_mods[i] = 0.0
+    }
+    inst
+}
+
+pub fn ClapPluginInstance.init<P: mud.Plugin + std.Storable>(mut inst: ClapPluginInstance<P>) -> bool {
+    inst.initialized = true
+    true
+}
+
+pub fn ClapPluginInstance.activate<P: mud.Plugin + std.Storable>(
+    mut inst: ClapPluginInstance<P>,
+    sample_rate: f64,
+    min_frames: u32,
+    max_frames: u32,
+) -> bool {
+    if !std.f64.is_finite(sample_rate) || sample_rate < 1.0 || sample_rate > 768000.0 {
+        return false
+    }
+    let _ = min_frames
+    let mf = if max_frames < 64u32 { 64u64 } else { max_frames.to_u64() }
+    inst.sample_rate = sample_rate
+    inst.max_frames = mf
+    inst.runner.reset(sample_rate)
+    inst.ramps.prepare(mf)
+
+    let init_lat_i = mud.abi_latency<P>(sample_rate)
+    let max_lat_i = mud.abi_max_latency<P>(sample_rate)
+    let init_lat = if init_lat_i > 0i32 { init_lat_i.to_u64() } else { 0u64 }
+    let max_lat = if max_lat_i > 0i32 && max_lat_i.to_u64() > init_lat { max_lat_i.to_u64() } else { init_lat }
+    inst.bypass_line.prepare(max_lat, init_lat, mf)
+    inst.bypass_line.reset(inst.bypassed)
+    inst.current_latency = init_lat.to_u32()
+    inst.latency_changed = false
+    inst.note_mask_lo = 0u64
+    inst.note_mask_hi = 0u64
+    inst.analysis.reset()
+    inst.active = true
+    true
+}
+
+pub fn ClapPluginInstance.deactivate<P: mud.Plugin + std.Storable>(mut inst: ClapPluginInstance<P>) {
+    inst.processing = false
+    inst.active = false
+    inst.note_mask_lo = 0u64
+    inst.note_mask_hi = 0u64
+}
+
+pub fn ClapPluginInstance.start_processing<P: mud.Plugin + std.Storable>(mut inst: ClapPluginInstance<P>) -> bool {
+    if !inst.active { return false }
+    inst.processing = true
+    true
+}
+
+pub fn ClapPluginInstance.stop_processing<P: mud.Plugin + std.Storable>(mut inst: ClapPluginInstance<P>) {
+    inst.processing = false
+}
+
+pub fn ClapPluginInstance.reset<P: mud.Plugin + std.Storable>(mut inst: ClapPluginInstance<P>) {
+    inst.runner.reset(inst.sample_rate)
+    inst.bypass_line.reset(inst.bypassed)
+    for i in 0..inst.param_count { inst.param_mods[i] = 0.0 }
+    inst.note_mask_lo = 0u64
+    inst.note_mask_hi = 0u64
+    inst.analysis.reset()
+}
+
+// --- Audio & Note Ports ---
+
+pub fn ClapPluginInstance.audio_ports_count<P: mud.Plugin>(inst: ClapPluginInstance<P>, is_input: bool) -> u32 {
+    if is_input {
+        if inst.spec.kind == .Instrument || inst.spec.kind == .Generator {
+            inst.spec.sidechains.to_u32()
+        } else {
+            (1u64 + inst.spec.sidechains).to_u32()
+        }
+    } else {
+        1u32
+    }
+}
+
+pub fn ClapPluginInstance.audio_ports_get<P: mud.Plugin>(
+    inst: ClapPluginInstance<P>,
+    index: u32,
+    is_input: bool,
+) -> Option<ClapAudioPortInfo> {
+    let count = inst.audio_ports_count(is_input)
+    if index >= count { return .None }
+    let has_main_in = inst.spec.kind == .Effect
+    if !is_input {
+        let info = ClapAudioPortInfo {
+            id: 0u32,
+            flags: CLAP_AUDIO_PORT_IS_MAIN,
+            channel_count: 2u32,
+            port_type: CLAP_PORT_TYPE_STEREO,
+            in_place_pair: if has_main_in { 0u32 } else { CLAP_INVALID_ID },
+        }
+        write_cstr_256("Main Out", mut info.name)
+        return .Some(info)
+    }
+    if has_main_in && index == 0u32 {
+        let info = ClapAudioPortInfo {
+            id: 0u32,
+            flags: CLAP_AUDIO_PORT_IS_MAIN,
+            channel_count: 2u32,
+            port_type: CLAP_PORT_TYPE_STEREO,
+            in_place_pair: 0u32,
+        }
+        write_cstr_256("Main In", mut info.name)
+        return .Some(info)
+    }
+    let sc_idx = if has_main_in { index } else { index + 1u32 }
+    let info = ClapAudioPortInfo {
+        id: sc_idx,
+        flags: 0u32,
+        channel_count: 2u32,
+        port_type: CLAP_PORT_TYPE_STEREO,
+        in_place_pair: CLAP_INVALID_ID,
+    }
+    let label = if sc_idx == 1u32 { "Sidechain" } else { "Sidechain $sc_idx" }
+    write_cstr_256(label, mut info.name)
+    .Some(info)
+}
+
+pub fn ClapPluginInstance.note_ports_count<P: mud.Plugin>(inst: ClapPluginInstance<P>, is_input: bool) -> u32 {
+    if is_input {
+        if inst.spec.midi_in || inst.spec.kind == .Instrument { 1u32 } else { 0u32 }
+    } else {
+        if inst.spec.midi_out { 1u32 } else { 0u32 }
+    }
+}
+
+pub fn ClapPluginInstance.note_ports_get<P: mud.Plugin>(
+    inst: ClapPluginInstance<P>,
+    index: u32,
+    is_input: bool,
+) -> Option<ClapNotePortInfo> {
+    if index >= inst.note_ports_count(is_input) { return .None }
+    let info = ClapNotePortInfo {
+        id: 0u32,
+        supported_dialects: CLAP_NOTE_DIALECT_CLAP | CLAP_NOTE_DIALECT_MIDI,
+        preferred_dialect: CLAP_NOTE_DIALECT_CLAP,
+    }
+    write_cstr_256(if is_input { "MIDI In" } else { "MIDI Out" }, mut info.name)
+    .Some(info)
+}
+
+// --- Parameters ---
+
+pub fn ClapPluginInstance.params_count<P: mud.Plugin>(inst: ClapPluginInstance<P>) -> u32 {
+    total_param_count(inst.spec)
+}
+
+pub fn ClapPluginInstance.params_get_info<P: mud.Plugin>(inst: ClapPluginInstance<P>, index: u32) -> Option<ClapParamInfo> {
+    build_param_info(inst.spec, index)
+}
+
+pub fn ClapPluginInstance.params_get_value<P: mud.Plugin>(inst: ClapPluginInstance<P>, param_id: u32) -> Option<f64> {
+    if has_bypass_param(inst.spec) && param_id == CLAP_BYPASS_PARAM_ID {
+        return .Some(if inst.bypassed { 1.0 } else { 0.0 })
+    }
+    let idx = param_id.to_u64()
+    if idx < inst.param_count {
+        return .Some(dsp_to_clap_value(inst.spec.params[idx], inst.param_values[idx].to_f32()))
+    }
+    .None
+}
+
+pub fn ClapPluginInstance.params_value_to_text<P: mud.Plugin>(
+    inst: ClapPluginInstance<P>,
+    param_id: u32,
+    value: f64,
+) -> Option<str> {
+    if has_bypass_param(inst.spec) && param_id == CLAP_BYPASS_PARAM_ID {
+        return .Some(bypass_value_to_text(value))
+    }
+    let idx = param_id.to_u64()
+    if idx < inst.param_count {
+        return .Some(param_value_to_text(inst.spec.params[idx], value))
+    }
+    .None
+}
+
+pub fn ClapPluginInstance.params_text_to_value<P: mud.Plugin>(
+    inst: ClapPluginInstance<P>,
+    param_id: u32,
+    text: str,
+) -> Option<f64> {
+    if has_bypass_param(inst.spec) && param_id == CLAP_BYPASS_PARAM_ID {
+        return bypass_text_to_value(text)
+    }
+    let idx = param_id.to_u64()
+    if idx < inst.param_count {
+        return param_text_to_value(inst.spec.params[idx], text)
+    }
+    .None
+}
+
+fn ClapPluginInstance.apply_param_event<P: mud.Plugin>(mut inst: ClapPluginInstance<P>, ev: ClapEvent) {
+    if ev.kind == CLAP_EVENT_PARAM_VALUE {
+        if has_bypass_param(inst.spec) && ev.param_id == CLAP_BYPASS_PARAM_ID {
+            inst.bypassed = ev.value >= 0.5
+            return
+        }
+        let idx = ev.param_id.to_u64()
+        if idx < inst.param_count {
+            inst.param_values[idx] = clap_to_dsp_value(inst.spec.params[idx], ev.value).to_f64()
+        }
+    } else if ev.kind == CLAP_EVENT_PARAM_MOD {
+        let idx = ev.param_id.to_u64()
+        if idx < inst.param_count && std.f64.is_finite(ev.value) {
+            inst.param_mods[idx] = ev.value
+        }
+    }
+}
+
+fn ClapPluginInstance.apply_note_event<P: mud.Plugin>(mut inst: ClapPluginInstance<P>, ev: ClapEvent) {
+    if ev.kind == CLAP_EVENT_NOTE_ON {
+        if ev.key >= 0i16 && ev.key < 128i16 {
+            let k = ev.key.to_u64()
+            let vel = if std.f64.is_finite(ev.value) { std.f64.clamp(ev.value, 0.0, 1.0) } else { 1.0 }
+            inst.runner.set_midi(ev.key.to_i32(), vel.to_f32())
+            if vel > 0.0 {
+                if k < 64u64 { inst.note_mask_lo = inst.note_mask_lo | (1u64 << k) }
+                else { inst.note_mask_hi = inst.note_mask_hi | (1u64 << (k - 64u64)) }
+            } else {
+                if k < 64u64 { inst.note_mask_lo = inst.note_mask_lo & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (1u64 << k)) }
+                else { inst.note_mask_hi = inst.note_mask_hi & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (1u64 << (k - 64u64))) }
+            }
+        }
+    } else if ev.kind == CLAP_EVENT_NOTE_OFF || ev.kind == CLAP_EVENT_NOTE_CHOKE {
+        if ev.key >= 0i16 && ev.key < 128i16 {
+            let k = ev.key.to_u64()
+            inst.runner.set_midi(ev.key.to_i32(), 0.0f32)
+            if k < 64u64 { inst.note_mask_lo = inst.note_mask_lo & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (1u64 << k)) }
+            else { inst.note_mask_hi = inst.note_mask_hi & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (1u64 << (k - 64u64))) }
+        } else {
+            // Wildcard note off/choke
+            for k in 0..128u64 { inst.runner.set_midi(k.to_i32(), 0.0f32) }
+            inst.note_mask_lo = 0u64
+            inst.note_mask_hi = 0u64
+        }
+    } else if ev.kind == CLAP_EVENT_MIDI {
+        let status = ev.midi_data[0] & 0xF0u8
+        let d1 = ev.midi_data[1] & 0x7Fu8
+        let d2 = ev.midi_data[2] & 0x7Fu8
+        if status == 0x80u8 {
+            inst.runner.set_midi(d1.to_i32(), 0.0f32)
+            let k = d1.to_u64()
+            if k < 64u64 { inst.note_mask_lo = inst.note_mask_lo & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (1u64 << k)) }
+            else { inst.note_mask_hi = inst.note_mask_hi & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (1u64 << (k - 64u64))) }
+        } else if status == 0x90u8 {
+            let vel = d2.to_f32() / 127.0f32
+            inst.runner.set_midi(d1.to_i32(), vel)
+            let k = d1.to_u64()
+            if d2 > 0u8 {
+                if k < 64u64 { inst.note_mask_lo = inst.note_mask_lo | (1u64 << k) }
+                else { inst.note_mask_hi = inst.note_mask_hi | (1u64 << (k - 64u64)) }
+            } else {
+                if k < 64u64 { inst.note_mask_lo = inst.note_mask_lo & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (1u64 << k)) }
+                else { inst.note_mask_hi = inst.note_mask_hi & (0xFFFF_FFFF_FFFF_FFFFu64 ^ (1u64 << (k - 64u64))) }
+            }
+        } else if status == 0xB0u8 {
+            let cc_val = d2.to_f32() / 127.0f32
+            inst.runner.set_midi(128i32 + d1.to_i32(), cc_val)
+            if d1 == 120u8 || d1 == 123u8 {
+                inst.note_mask_lo = 0u64
+                inst.note_mask_hi = 0u64
+            }
+        } else if status == 0xD0u8 {
+            inst.runner.set_midi(257i32, d1.to_f32() / 127.0f32)
+        } else if status == 0xE0u8 {
+            let bend14 = d1.to_i32() + (d2.to_i32() * 128i32) - 8192i32
+            inst.runner.set_midi(256i32, bend14.to_f32() / 8192.0f32)
+        }
+    }
+}
+
+pub fn ClapPluginInstance.params_flush<P: mud.Plugin>(mut inst: ClapPluginInstance<P>, events: [ClapEvent]) {
+    for ev in events {
+        inst.apply_param_event(ev)
+    }
+}
+
+fn ClapPluginInstance.effective_param<P: mud.Plugin>(inst: ClapPluginInstance<P>, idx: u64) -> f64 {
+    let p = inst.spec.params[idx]
+    let raw = inst.param_values[idx] + inst.param_mods[idx]
+    std.f64.clamp(raw, p.min_val.to_f64(), p.max_val.to_f64())
+}
+
+// --- Real-Time Audio Process (ZERO HEAP ALLOCATIONS) ---
+
+/// Process one audio block with sample-accurate CLAP parameter and note events,
+/// chunked linear/log ramp expansion, dynamic latency tracking, latency-matched
+/// dry bypass, outgoing MIDI collection, and lock-free SPSC analysis publishing.
+pub fn ClapPluginInstance.process<P: mud.Plugin + std.Storable>(
+    mut inst: ClapPluginInstance<P>,
+    mut left: [f32],
+    mut right: [f32],
+    side_l: [f32],
+    side_r: [f32],
+    transport: ClapTransport,
+    in_events: [ClapEvent],
+    mut out_events: [ClapEvent],
+    mut out_event_count: u32,
+) -> i32 {
+    out_event_count = 0u32
+    let n = left.len()
+    if n == 0u64 {
+        inst.params_flush(in_events)
+        return CLAP_PROCESS_CONTINUE
+    }
+    let has_right = right.len() >= n
+    let is_output_only = inst.spec.kind == .Instrument || inst.spec.kind == .Generator
+    if is_output_only {
+        for i in 0..n {
+            left[i] = 0.0f32
+            if has_right { right[i] = 0.0f32 }
+        }
+    }
+
+    inst.runner.set_offline(transport.is_offline != 0u8)
+    let has_tempo = transport.valid != 0u8 && std.f64.is_finite(transport.tempo) && transport.tempo >= 1.0 && transport.tempo <= 1000.0
+    inst.runner.set_tempo(transport.tempo, has_tempo, transport.song_pos_beats)
+
+    // Measure input peak/RMS before in-place DSP processing.
+    let in_pk_l = 0.0f32
+    let in_pk_r = 0.0f32
+    let in_sq_l = 0.0f32
+    let in_sq_r = 0.0f32
+    for i in 0..n {
+        let sl = left[i]
+        let sr = if has_right { right[i] } else { sl }
+        let al = std.f32.abs(sl)
+        let ar = std.f32.abs(sr)
+        if al > in_pk_l { in_pk_l = al }
+        if ar > in_pk_r { in_pk_r = ar }
+        in_sq_l += sl * sl
+        in_sq_r += sr * sr
+    }
+
+    // Clamp processing length to pre-allocated scratch capacity (split if host sends > max_frames).
+    let np = inst.param_count
+    let ev_idx = 0u64
+    let ev_len = in_events.len()
+    let max_chunk = if inst.max_frames > 0u64 { inst.max_frames } else { n }
+
+    let blk_pos = 0u64
+    while blk_pos < n {
+        let blk_end = if blk_pos + max_chunk < n { blk_pos + max_chunk } else { n }
+        let blk_len = blk_end - blk_pos
+
+        // Feed latency-matched dry delay ring for this chunk (effects only).
+        if !is_output_only {
+            inst.bypass_line.push_dry(left, right, blk_pos, blk_len)
+        }
+
+        // Check if any parameter events fall inside `[blk_pos, blk_end)`.
+        let has_param_events_in_chunk = false
+        let scan = ev_idx
+        while scan < ev_len {
+            let t = in_events[scan].time.to_u64()
+            if t >= blk_end { break }
+            let k = in_events[scan].kind
+            if k == CLAP_EVENT_PARAM_VALUE || k == CLAP_EVENT_PARAM_MOD {
+                has_param_events_in_chunk = true
+                break
+            }
+            scan += 1u64
+        }
+
+        // Process sub-spans split on MIDI / note / bypass events; within each sub-span
+        // expand sample-accurate parameter ramps via ParamRampExpander.
+        let cursor = blk_pos
+        while cursor < blk_end {
+            // Apply all events at or before `cursor`.
+            while ev_idx < ev_len && in_events[ev_idx].time.to_u64() <= cursor {
+                let ev = in_events[ev_idx]
+                if ev.kind == CLAP_EVENT_PARAM_VALUE || ev.kind == CLAP_EVENT_PARAM_MOD {
+                    inst.apply_param_event(ev)
+                } else {
+                    inst.apply_note_event(ev)
+                }
+                ev_idx += 1u64
+            }
+
+            // Find next event timestamp inside `(cursor, blk_end)` that requires splitting
+            // (note/MIDI/bypass event, or parameter event).
+            let next_split = blk_end
+            let next_is_param_only = false
+            if ev_idx < ev_len {
+                let t = in_events[ev_idx].time.to_u64()
+                if t < blk_end {
+                    let k = in_events[ev_idx].kind
+                    if (k == CLAP_EVENT_PARAM_VALUE || k == CLAP_EVENT_PARAM_MOD)
+                        && !(has_bypass_param(inst.spec) && in_events[ev_idx].param_id == CLAP_BYPASS_PARAM_ID)
+                    {
+                        next_is_param_only = true
+                    }
+                    next_split = t
+                }
+            }
+
+            // If we have consecutive param-only events in this chunk without note splits,
+            // build a single chunked ramp matrix across `[cursor, span_end)` so Runner
+            // executes one tight loop with zero per-sample log/exp!
+            let span_end = if next_split > cursor { next_split } else { blk_end }
+            let use_ramp = false
+            if has_param_events_in_chunk && np > 0u64 && next_is_param_only && next_split > cursor {
+                // Find the farthest end before any note/MIDI/bypass event in this chunk.
+                let far_end = blk_end
+                let k_scan = ev_idx
+                while k_scan < ev_len {
+                    let t = in_events[k_scan].time.to_u64()
+                    if t >= blk_end { break }
+                    let ek = in_events[k_scan].kind
+                    let is_byp = has_bypass_param(inst.spec) && in_events[k_scan].param_id == CLAP_BYPASS_PARAM_ID
+                    if (ek != CLAP_EVENT_PARAM_VALUE && ek != CLAP_EVENT_PARAM_MOD) || is_byp {
+                        far_end = if t > cursor { t } else { next_split }
+                        break
+                    }
+                    k_scan += 1u64
+                }
+                if far_end > cursor { span_end = far_end }
+                let span_len = span_end - cursor
+                if span_len > 1u64 && span_len <= inst.ramps.max_frames {
+                    use_ramp = true
+                    // Track last cursor and value per parameter across this span.
+                    let seg_pos: [u64; 128] = [0u64; 128]
+                    let seg_val: [f64; 128] = [0.0; 128]
+                    for pi in 0..np {
+                        seg_val[pi] = inst.effective_param(pi)
+                    }
+                    while ev_idx < ev_len && in_events[ev_idx].time.to_u64() < span_end {
+                        let ev = in_events[ev_idx]
+                        let ev_t = ev.time.to_u64()
+                        let rel_t = if ev_t > cursor { ev_t - cursor } else { 0u64 }
+                        let pid = ev.param_id.to_u64()
+                        if (ev.kind == CLAP_EVENT_PARAM_VALUE || ev.kind == CLAP_EVENT_PARAM_MOD) && pid < np {
+                            let old_v = seg_val[pid]
+                            inst.apply_param_event(ev)
+                            let new_v = inst.effective_param(pid)
+                            if rel_t > seg_pos[pid] {
+                                // Smooth chunked ramp up to the new event timestamp
+                                inst.ramps.fill_segment(pid, seg_pos[pid], rel_t, old_v, new_v)
+                            }
+                            seg_pos[pid] = rel_t
+                            seg_val[pid] = new_v
+                        } else if ev.kind == CLAP_EVENT_PARAM_VALUE || ev.kind == CLAP_EVENT_PARAM_MOD {
+                            inst.apply_param_event(ev)
+                        } else {
+                            inst.apply_note_event(ev)
+                        }
+                        ev_idx += 1u64
+                    }
+                    for pi in 0..np {
+                        if seg_pos[pi] < span_len {
+                            inst.ramps.fill_const(pi, seg_pos[pi], span_len, seg_val[pi])
+                        }
+                    }
+                }
+            }
+
+            let span_len = span_end - cursor
+            if span_len > 0u64 {
+                if !use_ramp {
+                    for pi in 0..np {
+                        inst.ramps.flat[pi] = inst.effective_param(pi).to_f32()
+                    }
+                }
+                let empty_tap_l: [f32; 0] = []
+                let empty_tap_r: [f32; 0] = []
+                let sl_slice = if side_l.len() >= span_end { side_l[cursor..span_end] } else { side_l[0..0] }
+                let sr_slice = if side_r.len() >= span_end { side_r[cursor..span_end] } else { side_r[0..0] }
+                let p_slice = if use_ramp {
+                    inst.ramps.scratch[0..(span_len * np)]
+                } else {
+                    inst.ramps.flat[0..np]
+                }
+
+                // Process wet audio (even during bypass, so internal filter/delay state stays warm).
+                let _ = if has_right {
+                    inst.runner.process(mut left[cursor..span_end], mut right[cursor..span_end], p_slice, mut empty_tap_l, mut empty_tap_r, -1i32, sl_slice, sr_slice)
+                } else {
+                    inst.runner.process(mut left[cursor..span_end], mut right[0..0], p_slice, mut empty_tap_l, mut empty_tap_r, -1i32, sl_slice, sr_slice)
+                }
+
+                // Collect outgoing MIDI events if enabled.
+                if inst.spec.midi_out && !inst.bypassed {
+                    let n_midi = inst.runner.midi_out(mut inst.midi_out_scratch)
+                    if n_midi > 0i32 {
+                        for mi in 0..n_midi.to_u64() {
+                            if out_event_count.to_u64() < out_events.len() {
+                                let frame_off = inst.midi_out_scratch[mi * 2u64]
+                                let packed = inst.midi_out_scratch[mi * 2u64 + 1u64]
+                                let status = ((packed >> 16) & 0xFFu64).to_u8()
+                                let d1 = ((packed >> 8) & 0x7Fu64).to_u8()
+                                let d2 = (packed & 0x7Fu64).to_u8()
+                                out_events[out_event_count.to_u64()] = ClapEvent {
+                                    time: (cursor + frame_off).to_u32(),
+                                    kind: CLAP_EVENT_MIDI,
+                                    midi_data: [status, d1, d2, 0u8],
+                                }
+                                out_event_count += 1u32
+                            }
+                        }
+                    }
+                }
+            }
+            cursor = span_end
+        }
+
+        // Apply latency-matched dry bypass crossfade for this chunk.
+        if !is_output_only {
+            inst.bypass_line.apply_bypass(mut left, mut right, blk_pos, blk_len, inst.bypassed)
+        } else if inst.bypassed {
+            for i in blk_pos..blk_end {
+                left[i] = 0.0f32
+                if has_right { right[i] = 0.0f32 }
+            }
+        }
+
+        blk_pos = blk_end
+    }
+
+    // Apply any trailing events at timestamp >= n.
+    while ev_idx < ev_len {
+        let ev = in_events[ev_idx]
+        if ev.kind == CLAP_EVENT_PARAM_VALUE || ev.kind == CLAP_EVENT_PARAM_MOD {
+            inst.apply_param_event(ev)
+        } else {
+            inst.apply_note_event(ev)
+        }
+        ev_idx += 1u64
+    }
+
+    // Check dynamic latency changes.
+    let next_lat_i = inst.runner.current_latency()
+    let next_lat = if next_lat_i > 0i32 { next_lat_i.to_u32() } else { 0u32 }
+    if next_lat != inst.current_latency {
+        inst.current_latency = next_lat
+        let _ = inst.bypass_line.set_latency(next_lat.to_u64())
+        inst.latency_changed = true
+    }
+
+    // Compute output metering + lock-free SPSC snapshot for UI thread (zero allocs).
+    let out_pk_l = 0.0f32
+    let out_pk_r = 0.0f32
+    let out_sq_l = 0.0f32
+    let out_sq_r = 0.0f32
+    for i in 0..n {
+        let sl = left[i]
+        let sr = if has_right { right[i] } else { sl }
+        let al = std.f32.abs(sl)
+        let ar = std.f32.abs(sr)
+        if al > out_pk_l { out_pk_l = al }
+        if ar > out_pk_r { out_pk_r = ar }
+        out_sq_l += sl * sl
+        out_sq_r += sr * sr
+    }
+    let inv_n = 1.0f32 / n.to_f32()
+    let obs_n = inst.runner.observations(mut inst.obs_scratch)
+    let wave_n = if n < ANALYSIS_WAVE_LEN { n } else { ANALYSIS_WAVE_LEN }
+    inst.analysis_seq = inst.analysis_seq.wrapping_add(1u32)
+
+    let snap = AnalysisSnapshot {
+        in_peak_l: in_pk_l,
+        in_peak_r: in_pk_r,
+        in_rms_l: std.f64.sqrt((in_sq_l * inv_n).to_f64()).to_f32(),
+        in_rms_r: std.f64.sqrt((in_sq_r * inv_n).to_f64()).to_f32(),
+        out_peak_l: out_pk_l,
+        out_peak_r: out_pk_r,
+        out_rms_l: std.f64.sqrt((out_sq_l * inv_n).to_f64()).to_f32(),
+        out_rms_r: std.f64.sqrt((out_sq_r * inv_n).to_f64()).to_f32(),
+        sample_rate: inst.sample_rate.to_f32(),
+        latency_samples: inst.current_latency,
+        bypassed: if inst.bypassed { 1u32 } else { 0u32 },
+        obs_count: if obs_n > 0i32 { obs_n.to_u32() } else { 0u32 },
+        wave_count: wave_n.to_u32(),
+        note_mask_lo: inst.note_mask_lo,
+        note_mask_hi: inst.note_mask_hi,
+        seq: inst.analysis_seq,
+    }
+    for i in 0..snap.obs_count.to_u64() {
+        snap.observations[i] = inst.obs_scratch[i]
+    }
+    for i in 0..wave_n {
+        let src_i = (i * n) / wave_n
+        snap.wave_l[i] = left[src_i]
+        snap.wave_r[i] = if has_right { right[src_i] } else { left[src_i] }
+    }
+    let _ = inst.analysis.try_push(snap)
+
+    CLAP_PROCESS_CONTINUE
+}
+
+// --- Latency & Tail ---
+
+pub fn ClapPluginInstance.latency_get<P: mud.Plugin>(inst: ClapPluginInstance<P>) -> u32 {
+    inst.current_latency
+}
+
+pub fn ClapPluginInstance.take_latency_changed<P: mud.Plugin>(mut inst: ClapPluginInstance<P>) -> bool {
+    let changed = inst.latency_changed
+    inst.latency_changed = false
+    changed
+}
+
+pub fn ClapPluginInstance.tail_get<P: mud.Plugin>(inst: ClapPluginInstance<P>) -> u32 {
+    if inst.spec.tail_seconds <= 0.0 || inst.sample_rate <= 0.0 { return 0u32 }
+    let samples = std.f64.round(inst.spec.tail_seconds * inst.sample_rate)
+    if samples >= 4294967295.0 { 4294967295u32 } else { samples.to_u32() }
+}
+
+// --- State Save & Load (UTF-8 JSON `mud.state` v1) ---
+
+pub fn ClapPluginInstance.current_values_vec<P: mud.Plugin>(inst: ClapPluginInstance<P>) -> Vec<f32> {
+    let vals: Vec<f32> = Vec.with_capacity(inst.param_count)
+    for i in 0..inst.param_count { vals.push(inst.param_values[i].to_f32()) }
+    vals
+}
+
+pub fn ClapPluginInstance.apply_values_vec<P: mud.Plugin>(mut inst: ClapPluginInstance<P>, vals: [f32]) {
+    let n = if vals.len() < inst.param_count { vals.len() } else { inst.param_count }
+    for i in 0..n {
+        let p = inst.spec.params[i]
+        let v = vals[i].to_f64()
+        inst.param_values[i] = if std.f64.is_finite(v) {
+            std.f64.clamp(v, p.min_val.to_f64(), p.max_val.to_f64())
+        } else { p.default_val.to_f64() }
+        inst.param_mods[i] = 0.0
+    }
+}
+
+pub fn ClapPluginInstance.save_state_json<P: mud.Plugin>(inst: ClapPluginInstance<P>) -> str {
+    let vals = inst.current_values_vec()
+    encode_state_json(inst.spec, vals, inst.bypassed, inst.session_json, inst.presets.active)
+}
+
+pub fn ClapPluginInstance.load_state_json<P: mud.Plugin>(mut inst: ClapPluginInstance<P>, text: str) -> bool {
+    let .Some(decoded) = decode_state_json(inst.spec, text) else { return false }
+    inst.apply_values_vec(decoded.values)
+    if decoded.has_bypass { inst.bypassed = decoded.bypass }
+    inst.session_json = decoded.session_json
+    if decoded.has_preset {
+        inst.presets.active = ActivePreset {
+            scope: decoded.preset_scope,
+            id: decoded.preset_id,
+            name: decoded.preset_name,
+            category: decoded.preset_category,
+            author: decoded.preset_author,
+            tags: [],
+            notes: "",
+            file_path: decoded.preset_path,
+            baseline: decoded.preset_baseline,
+        }
+        inst.presets.revision += 1u64
+    }
+    true
+}
+
+// --- Generic C ABI Bridge Helpers (called by generated `__mud_clap.blood`) ---
+
+pub fn clap_abi_spec_json<P: mud.Plugin>(mut buf: [u8]) -> u64 {
+    write_str_buf(std.json.encode(mud.Plugin.spec<P>()), mut buf)
+}
+
+pub fn clap_abi_create<P: mud.Plugin + std.Portable + std.Storable>(
+    factory_presets_json: [u8],
+) -> u64 needs { std.sys.Env, std.sys.Fs } {
+    let presets_str = std.text.from_utf8_lossy(factory_presets_json)
+    let spec = mud.Plugin.spec<P>()
+    let user_dir = default_user_presets_dir(spec)
+    let inst = ClapPluginInstance.create<P>(presets_str, user_dir)
+    inst.presets.rescan()
+    std.hot.box_new_shared(move inst)
+}
+
+pub fn clap_abi_destroy<P: mud.Plugin + std.Storable>(handle: u64) {
+    if handle != 0u64 { std.hot.box_drop<ClapPluginInstance<P>>(handle) }
+}
+
+pub fn clap_abi_init<P: mud.Plugin + std.Storable>(handle: u64) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    std.hot.with_box_mut<ClapPluginInstance<P>, u32>(handle) { mut inst =>
+        if inst.init() { 1u32 } else { 0u32 }
+    }
+}
+
+pub fn clap_abi_activate<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    sample_rate: f64,
+    min_frames: u32,
+    max_frames: u32,
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    std.hot.with_box_mut<ClapPluginInstance<P>, u32>(handle) { mut inst =>
+        if inst.activate(sample_rate, min_frames, max_frames) { 1u32 } else { 0u32 }
+    }
+}
+
+pub fn clap_abi_deactivate<P: mud.Plugin + std.Storable>(handle: u64) {
+    if handle == 0u64 { return }
+    std.hot.with_box_mut<ClapPluginInstance<P>, ()>(handle) { mut inst => inst.deactivate() }
+}
+
+pub fn clap_abi_start_processing<P: mud.Plugin + std.Storable>(handle: u64) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    std.hot.with_box_mut<ClapPluginInstance<P>, u32>(handle) { mut inst =>
+        if inst.start_processing() { 1u32 } else { 0u32 }
+    }
+}
+
+pub fn clap_abi_stop_processing<P: mud.Plugin + std.Storable>(handle: u64) {
+    if handle == 0u64 { return }
+    std.hot.with_box_mut<ClapPluginInstance<P>, ()>(handle) { mut inst => inst.stop_processing() }
+}
+
+pub fn clap_abi_reset<P: mud.Plugin + std.Storable>(handle: u64) {
+    if handle == 0u64 { return }
+    std.hot.with_box_mut<ClapPluginInstance<P>, ()>(handle) { mut inst => inst.reset() }
+}
+
+pub fn clap_abi_process<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    mut left: [f32],
+    mut right: [f32],
+    side_l: [f32],
+    side_r: [f32],
+    transport: ClapTransport,
+    in_events: [ClapEvent],
+    mut out_events: [ClapEvent],
+    mut out_event_count: u32,
+) -> i32 {
+    if handle == 0u64 {
+        out_event_count = 0u32
+        return CLAP_PROCESS_ERROR
+    }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let status = inst.process(
+        mut left, mut right, side_l, side_r, transport, in_events, mut out_events, mut out_event_count,
+    )
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    status
+}
+
+pub fn clap_abi_audio_ports_count<P: mud.Plugin + std.Storable>(handle: u64, is_input: u32) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    std.hot.with_box<ClapPluginInstance<P>, u32>(handle) { inst =>
+        inst.audio_ports_count(is_input != 0u32)
+    }
+}
+
+pub fn clap_abi_audio_ports_get<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    index: u32,
+    is_input: u32,
+    mut out_info: ClapAudioPortInfo,
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let res = inst.audio_ports_get(index, is_input != 0u32)
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    match res {
+        .Some(info) => { out_info = info; 1u32 },
+        .None => 0u32,
+    }
+}
+
+pub fn clap_abi_note_ports_count<P: mud.Plugin + std.Storable>(handle: u64, is_input: u32) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    std.hot.with_box<ClapPluginInstance<P>, u32>(handle) { inst =>
+        inst.note_ports_count(is_input != 0u32)
+    }
+}
+
+pub fn clap_abi_note_ports_get<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    index: u32,
+    is_input: u32,
+    mut out_info: ClapNotePortInfo,
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let res = inst.note_ports_get(index, is_input != 0u32)
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    match res {
+        .Some(info) => { out_info = info; 1u32 },
+        .None => 0u32,
+    }
+}
+
+pub fn clap_abi_params_count<P: mud.Plugin + std.Storable>(handle: u64) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    std.hot.with_box<ClapPluginInstance<P>, u32>(handle) { inst => inst.params_count() }
+}
+
+pub fn clap_abi_params_get_info<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    index: u32,
+    mut out_info: ClapParamInfo,
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let res = inst.params_get_info(index)
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    match res {
+        .Some(info) => { out_info = info; 1u32 },
+        .None => 0u32,
+    }
+}
+
+pub fn clap_abi_params_get_value<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    param_id: u32,
+    mut out_val: f64,
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let res = inst.params_get_value(param_id)
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    match res {
+        .Some(v) => { out_val = v; 1u32 },
+        .None => 0u32,
+    }
+}
+
+pub fn clap_abi_params_value_to_text<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    param_id: u32,
+    value: f64,
+    mut out_buf: [u8],
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let res = inst.params_value_to_text(param_id, value)
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    match res {
+        .Some(txt) => if write_cstr_buf(txt, mut out_buf) { 1u32 } else { 0u32 },
+        .None => 0u32,
+    }
+}
+
+pub fn clap_abi_params_text_to_value<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    param_id: u32,
+    text: [u8],
+    mut out_val: f64,
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let s = std.text.from_utf8_lossy(text)
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let res = inst.params_text_to_value(param_id, s)
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    match res {
+        .Some(v) => { out_val = v; 1u32 },
+        .None => 0u32,
+    }
+}
+
+pub fn clap_abi_params_flush<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    events: [ClapEvent],
+) {
+    if handle == 0u64 { return }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    inst.params_flush(events)
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+}
+
+pub fn clap_abi_latency_get<P: mud.Plugin + std.Storable>(handle: u64) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    std.hot.with_box<ClapPluginInstance<P>, u32>(handle) { inst => inst.latency_get() }
+}
+
+pub fn clap_abi_take_latency_changed<P: mud.Plugin + std.Storable>(handle: u64) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    std.hot.with_box_mut<ClapPluginInstance<P>, u32>(handle) { mut inst =>
+        if inst.take_latency_changed() { 1u32 } else { 0u32 }
+    }
+}
+
+pub fn clap_abi_tail_get<P: mud.Plugin + std.Storable>(handle: u64) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    std.hot.with_box<ClapPluginInstance<P>, u32>(handle) { inst => inst.tail_get() }
+}
+
+pub fn clap_abi_state_save<P: mud.Plugin + std.Storable>(handle: u64, mut buf: [u8]) -> u64 {
+    if handle == 0u64 { return 0u64 }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let json = inst.save_state_json()
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    write_str_buf(json, mut buf)
+}
+
+pub fn clap_abi_state_load<P: mud.Plugin + std.Storable>(handle: u64, data: [u8]) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let text = std.text.from_utf8_lossy(data)
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let ok = inst.load_state_json(text)
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    if ok { 1u32 } else { 0u32 }
+}
+
+pub fn clap_abi_preset_load<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    location_kind: u32,
+    location: [u8],
+    load_key: [u8],
+) -> u32 needs { std.sys.Fs } {
+    if handle == 0u64 { return 0u32 }
+    let loc_s = std.text.from_utf8_lossy(location)
+    let key_s = std.text.from_utf8_lossy(load_key)
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let res = inst.presets.load_clap_location(location_kind, loc_s, key_s)
+    let ok = match res {
+        .Some(vals) => { inst.apply_values_vec(vals); true },
+        .None => false,
+    }
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    if ok { 1u32 } else { 0u32 }
+}
+
+pub fn clap_abi_presets_discovery_json<P: mud.Plugin + std.Storable>(handle: u64, mut buf: [u8]) -> u64 {
+    if handle == 0u64 { return 0u64 }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let json = inst.presets.discovery_json()
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    write_str_buf(json, mut buf)
+}
+
+pub fn clap_abi_gui_attach<P: mud.Plugin + std.Storable>(handle: u64, cb: ClapGuiCallbacks) {
+    if handle == 0u64 { return }
+    std.hot.with_box_mut<ClapPluginInstance<P>, ()>(handle) { mut inst =>
+        inst.gui.attach(cb)
+    }
+}

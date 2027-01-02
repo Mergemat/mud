@@ -1,0 +1,132 @@
+namespace mud_plugin
+
+// Pre-allocated latency-matched dry bypass delay ring with click-free crossfade.
+// All heap storage is allocated in `prepare()` (called from CLAP `activate`);
+// `process()` executes with zero heap allocations.
+
+pub const BYPASS_XFADE_SAMPLES: u64 = 64u64
+
+pub struct BypassDelayLine {
+    pub max_latency: u64 = 0u64
+    pub latency: u64 = 0u64
+    head: u64 = 0u64
+    xfade_pos: u64 = 0u64 // 0 = fully wet, BYPASS_XFADE_SAMPLES = fully bypassed
+    ring_l: Vec<f32> = []
+    ring_r: Vec<f32> = []
+    pub dry_l: Vec<f32> = []
+    pub dry_r: Vec<f32> = []
+    pub scratch_l: Vec<f32> = []
+    pub scratch_r: Vec<f32> = []
+}
+
+pub fn BypassDelayLine.new() -> BypassDelayLine {
+    BypassDelayLine {}
+}
+
+pub fn BypassDelayLine.prepare(mut b: BypassDelayLine, max_latency: u64, initial_latency: u64, max_frames: u64) {
+    let mf = if max_frames < 64u64 { 64u64 } else { max_frames }
+    let ml = if initial_latency > max_latency { initial_latency } else { max_latency }
+    b.max_latency = ml
+    b.latency = if initial_latency <= ml { initial_latency } else { ml }
+    b.head = 0u64
+    b.xfade_pos = 0u64
+
+    b.ring_l.clear()
+    b.ring_r.clear()
+    for _ in 0..ml {
+        b.ring_l.push(0.0f32)
+        b.ring_r.push(0.0f32)
+    }
+
+    b.dry_l.clear()
+    b.dry_r.clear()
+    b.scratch_l.clear()
+    b.scratch_r.clear()
+    for _ in 0..mf {
+        b.dry_l.push(0.0f32)
+        b.dry_r.push(0.0f32)
+        b.scratch_l.push(0.0f32)
+        b.scratch_r.push(0.0f32)
+    }
+}
+
+pub fn BypassDelayLine.reset(mut b: BypassDelayLine, bypassed: bool) {
+    for i in 0..b.ring_l.len() {
+        b.ring_l[i] = 0.0f32
+        b.ring_r[i] = 0.0f32
+    }
+    b.head = 0u64
+    b.xfade_pos = if bypassed { BYPASS_XFADE_SAMPLES } else { 0u64 }
+}
+
+/// Update active latency in RT context (zero allocation, clamped to `max_latency`).
+pub fn BypassDelayLine.set_latency(mut b: BypassDelayLine, next_latency: u64) -> bool {
+    let clamped = if next_latency <= b.max_latency { next_latency } else { b.max_latency }
+    if clamped == b.latency { return false }
+    b.latency = clamped
+    for i in 0..b.ring_l.len() {
+        b.ring_l[i] = 0.0f32
+        b.ring_r[i] = 0.0f32
+    }
+    b.head = 0u64
+    true
+}
+
+/// Capture dry input into the latency-matched ring and fill `b.dry_l[0..n]` / `b.dry_r[0..n]`
+/// with the latency-aligned dry samples corresponding to this block.
+/// Must be called BEFORE the wet DSP processes `left`/`right` in place.
+pub fn BypassDelayLine.push_dry(mut b: BypassDelayLine, left: [f32], right: [f32], offset: u64, n: u64) {
+    let has_r = right.len() >= offset + n
+    let lat = b.latency
+    if lat == 0u64 || b.max_latency == 0u64 {
+        for i in 0..n {
+            let l = left[offset + i]
+            let r = if has_r { right[offset + i] } else { l }
+            b.dry_l[i] = l
+            b.dry_r[i] = r
+        }
+        return
+    }
+    let head = b.head
+    for i in 0..n {
+        let l = left[offset + i]
+        let r = if has_r { right[offset + i] } else { l }
+        b.dry_l[i] = b.ring_l[head]
+        b.dry_r[i] = b.ring_r[head]
+        b.ring_l[head] = l
+        b.ring_r[head] = r
+        head += 1u64
+        if head >= lat { head = 0u64 }
+    }
+    b.head = head
+}
+
+/// Blend wet output (`left`/`right`) with latency-matched dry (`b.dry_l`/`b.dry_r`)
+/// using click-free crossfade when transitioning into/out of bypass.
+pub fn BypassDelayLine.apply_bypass(mut b: BypassDelayLine, mut left: [f32], mut right: [f32], offset: u64, n: u64, bypassed: bool) {
+    let has_r = right.len() >= offset + n
+    if !bypassed && b.xfade_pos == 0u64 {
+        return
+    }
+    if bypassed && b.xfade_pos >= BYPASS_XFADE_SAMPLES {
+        for i in 0..n {
+            left[offset + i] = b.dry_l[i]
+            if has_r { right[offset + i] = b.dry_r[i] }
+        }
+        return
+    }
+    let inv = 1.0f32 / BYPASS_XFADE_SAMPLES.to_f32()
+    for i in 0..n {
+        if bypassed {
+            if b.xfade_pos < BYPASS_XFADE_SAMPLES { b.xfade_pos += 1u64 }
+        } else {
+            if b.xfade_pos > 0u64 { b.xfade_pos -= 1u64 }
+        }
+        let dry_mix = b.xfade_pos.to_f32() * inv
+        let wet_mix = 1.0f32 - dry_mix
+        left[offset + i] = left[offset + i] * wet_mix + b.dry_l[i] * dry_mix
+        if has_r {
+            right[offset + i] = right[offset + i] * wet_mix + b.dry_r[i] * dry_mix
+        }
+    }
+}

@@ -90,7 +90,8 @@ pub struct Doctor {
     ninja: bool
     clangxx: bool
     auval: bool
-    juce_cached: bool
+    clap_sdk_cached: bool
+    clap_wrapper_cached: bool
     validator: str
     validator_cached: bool
 }
@@ -107,7 +108,8 @@ pub fn doctor() -> Doctor needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
         ninja: if std.os.target() is .Windows { std.sys.which("ninja", .BinaryOnly).is_some() } else { !tools.ninja.is_empty() },
         clangxx: std.sys.which("clang++", .BinaryOnly).is_some(),
         auval: std.os.target() is .MacOs && std.sys.which("auval", .BinaryOnly).is_some(),
-        juce_cached: std.sys.Fs.exists(std.path.join(juce_dir(), "CMakeLists.txt")) ?? false,
+        clap_sdk_cached: std.sys.Fs.exists(std.path.join(clap_sdk_dir(), "include/clap/clap.h")) ?? false,
+        clap_wrapper_cached: std.sys.Fs.exists(std.path.join(clap_wrapper_dir(), "CMakeLists.txt")) ?? false,
         validator: validator.clone(),
         validator_cached: std.sys.which(validator, .BinaryOnly).is_some(),
     }
@@ -117,7 +119,8 @@ pub fn Doctor.issues(d: Doctor) -> Vec<str> {
     let issues = missing_tools(d.cmake, d.ninja)
     if !d.blood { issues.push("Check BLOOD_BIN or reinstall MUD to restore the compiler.") }
     if !d.clangxx { issues.push("Add clang++ to PATH.") }
-    if !d.juce_cached { issues.push("Set MUD_JUCE_DIR to a JUCE checkout or reinstall MUD.") }
+    if !d.clap_sdk_cached { issues.push("Install CLAP SDK via scripts/desktop-sdk.cmake or set MUD_TOOLS_DIR.") }
+    if !d.clap_wrapper_cached { issues.push("Install clap-wrapper via scripts/desktop-sdk.cmake or set MUD_TOOLS_DIR.") }
     if !d.validator_cached { issues.push("Check MUD_TOOLS_DIR or reinstall MUD to enable --validate.") }
     issues
 }

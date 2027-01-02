@@ -1,0 +1,898 @@
+namespace mud_plugin
+
+// Pure-Blood PresetManager implementing canonical `.mudpreset` v1 UTF-8 JSON,
+// Init + embedded Factory presets + OS-standard vendor-scoped User directories,
+// atomic temp+fsync+rename writes, filename/category sanitization, uniform `*`
+// dirty tracking, and CLAP preset load / discovery support.
+
+pub const PRESET_FORMAT: str = "mud.preset"
+pub const PRESET_VERSION: u64 = 1u64
+pub const MAX_PRESET_FILE_BYTES: u64 = 16u64 * 1024u64 * 1024u64
+
+@derive(Copy, Eq)
+pub enum PresetScope {
+    Init,
+    Factory,
+    User,
+    Imported,
+}
+
+pub fn PresetScope.as_str(s: PresetScope) -> str {
+    match s {
+        .Init => "init",
+        .Factory => "factory",
+        .User => "user",
+        .Imported => "imported",
+    }
+}
+
+pub fn parse_preset_scope(s: str) -> PresetScope {
+    if s == "factory" { .Factory }
+    else if s == "user" { .User }
+    else if s == "imported" { .Imported }
+    else { .Init }
+}
+
+@derive(Copy, Eq)
+pub enum SaveResult {
+    Saved,
+    NeedsSaveAs,
+    AlreadyExists,
+    InvalidName,
+    Failed,
+}
+
+pub struct PresetRecord {
+    pub scope: PresetScope = .Init
+    pub id: str = "init"
+    pub name: str = "Init"
+    pub category: str = ""
+    pub author: str = ""
+    pub tags: Vec<str> = []
+    pub notes: str = ""
+    pub file_path: str = ""
+    pub values: Vec<f32> = []
+}
+
+pub fn PresetRecord.qualified_name(p: PresetRecord) -> str {
+    if p.category.is_empty() { p.name.clone() }
+    else { "${p.category}/${p.name}" }
+}
+
+pub struct ActivePreset {
+    pub scope: PresetScope = .Init
+    pub id: str = "init"
+    pub name: str = "Init"
+    pub category: str = ""
+    pub author: str = ""
+    pub tags: Vec<str> = []
+    pub notes: str = ""
+    pub file_path: str = ""
+    pub baseline: Vec<f32> = []
+}
+
+pub fn default_values(spec: mud.PluginSpec) -> Vec<f32> {
+    let vals: Vec<f32> = Vec.with_capacity(spec.params.len())
+    for p in spec.params { vals.push(p.default_val) }
+    vals
+}
+
+pub fn values_differ(spec: mud.PluginSpec, a: [f32], b: [f32]) -> bool {
+    let n = spec.params.len()
+    if a.len() < n || b.len() < n { return true }
+    for i in 0..n {
+        let p = spec.params[i]
+        if !p.choices.is_empty() {
+            if choice_index_for_value(p, a[i]) != choice_index_for_value(p, b[i]) { return true }
+        } else if p.unit == .Bool {
+            if (a[i] >= 0.5f32) != (b[i] >= 0.5f32) { return true }
+        } else {
+            let span = p.max_val - p.min_val
+            let tol = 1.0e-5f32 * (if span > 1.0e-6f32 { span } else { 1.0e-6f32 })
+            if std.f32.abs(a[i] - b[i]) > tol { return true }
+        }
+    }
+    false
+}
+
+// --- Filename & Category Sanitization ---
+
+pub fn is_windows_reserved_name(raw: str) -> bool {
+    let trimmed = raw.trim()
+    let base = try {
+        let dot = trimmed.find(".")?
+        let v: view str = trimmed[0..dot]
+        v.to_owned().trim()
+    } catch { _ => trimmed }
+    let lo = mud_core.ascii_lower(base)
+    if lo == "con" || lo == "prn" || lo == "aux" || lo == "nul" { return true }
+    if lo.len() == 4u64 && (lo.starts_with("com") || lo.starts_with("lpt")) {
+        let b: [u8] = lo
+        if b[3] >= '1' && b[3] <= '9' { return true }
+    }
+    false
+}
+
+pub fn sanitize_segment(raw: str, allow_empty: bool) -> str {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return if allow_empty { "" } else { "Untitled" }
+    }
+    let out = std.bytes.Bytes.with_capacity(trimmed.len())
+    let b: [u8] = trimmed
+    for c in b {
+        let bad = c < 32u8 || c == 127u8 || c == '/' || c == '\\' || c == ':'
+            || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'
+        if bad {
+            out.push_byte('_')
+        } else {
+            out.push_byte(c)
+        }
+    }
+    let s = std.bytes.Bytes.into_str(move out) ?? ""
+    // Trim leading/trailing spaces and dots
+    let sb: [u8] = s
+    let lo = 0u64
+    let hi = sb.len()
+    while lo < hi && (sb[lo] == ' ' || sb[lo] == '\t' || sb[lo] == '.') { lo += 1u64 }
+    while hi > lo && (sb[hi - 1u64] == ' ' || sb[hi - 1u64] == '\t' || sb[hi - 1u64] == '.') { hi -= 1u64 }
+    let v: view str = s[lo..hi]
+    let clean = v.to_owned()
+    if clean.is_empty() || clean == "." || clean == ".." {
+        return if allow_empty { "" } else { "Untitled" }
+    }
+    if is_windows_reserved_name(clean) {
+        return "_$clean"
+    }
+    clean
+}
+
+pub fn sanitize_category(raw: str) -> str {
+    let norm = std.bytes.Bytes.with_capacity(raw.len())
+    let b: [u8] = raw
+    for c in b {
+        if c == '\\' { norm.push_byte('/') } else { norm.push_byte(c) }
+    }
+    let s = std.bytes.Bytes.into_str(move norm) ?? ""
+    let segs: Vec<str> = []
+    for part in s.split("/") {
+        let t = part.trim()
+        if t.is_empty() || t == "." || t == ".." { continue }
+        let clean = sanitize_segment(t, true)
+        if !clean.is_empty() { segs.push(clean) }
+    }
+    std.text.join(segs, "/")
+}
+
+/// Resolve OS-standard vendor-scoped user preset directory:
+/// - macOS:   `~/Library/Audio/Presets/<Vendor>/<Plugin>/`
+/// - Windows: `%USERPROFILE%\Documents\<Vendor>\<Plugin>\Presets\`
+/// - Linux:   `$XDG_DATA_HOME/<Vendor>/<Plugin>/Presets/` (fallback `~/.local/share/...`)
+pub fn default_user_presets_dir(spec: mud.PluginSpec) -> str needs { std.sys.Env } {
+    let vendor = sanitize_segment(if spec.vendor.is_empty() { "MUD" } else { spec.vendor.clone() }, false)
+    let plugin = sanitize_segment(spec.name.clone(), false)
+    match std.os.target() {
+        .MacOs => {
+            let home = std.sys.Env.var("HOME") ?? "."
+            std.path.join(std.path.join(std.path.join(home, "Library/Audio/Presets"), vendor), plugin)
+        },
+        .Windows => {
+            let base = std.sys.Env.var_non_empty("USERPROFILE")
+                ?? std.sys.Env.var_non_empty("HOME")
+                ?? "."
+            std.path.join(std.path.join(std.path.join(std.path.join(base, "Documents"), vendor), plugin), "Presets")
+        },
+        _ => {
+            let xdg = std.sys.Env.var_non_empty("XDG_DATA_HOME") ?? {
+                let home = std.sys.Env.var("HOME") ?? "."
+                std.path.join(home, ".local/share")
+            }
+            std.path.join(std.path.join(std.path.join(xdg, vendor), plugin), "Presets")
+        },
+    }
+}
+
+// --- `.mudpreset` v1 JSON Encoding & Decoding ---
+
+fn find_param_idx(spec: mud.PluginSpec, id: str) -> Option<u64> {
+    for i in 0..spec.params.len() {
+        if spec.params[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+fn choice_label_for(p: mud.Param, v: f32) -> str {
+    if p.choices.is_empty() { return "" }
+    p.choices[choice_index_for_value(p, v)].label.clone()
+}
+
+fn format_json_number(v: f32) -> str {
+    if !std.f32.is_finite(v) { return "0" }
+    "$v"
+}
+
+pub fn encode_mudpreset_json(
+    spec: mud.PluginSpec,
+    name: str,
+    category: str,
+    author: str,
+    tags: [str],
+    notes: str,
+    values: [f32],
+) -> str {
+    let resolved_author = if author.is_empty() { spec.vendor.clone() } else { author.clone() }
+    let out = std.bytes.Bytes.with_capacity(512)
+    out.push_str("{\n")
+    out.push_str("  \"format\": \"mud.preset\",\n")
+    out.push_str("  \"version\": 1,\n")
+    out.push_str("  \"plugin\": {\n")
+    out.push_str("    \"code\": ${mud_core.json_escape(spec.code)},\n")
+    out.push_str("    \"name\": ${mud_core.json_escape(spec.name)},\n")
+    out.push_str("    \"vendor\": ${mud_core.json_escape(spec.vendor)},\n")
+    out.push_str("    \"version\": ${mud_core.json_escape(spec.version)}\n")
+    out.push_str("  },\n")
+    out.push_str("  \"meta\": {\n")
+    out.push_str("    \"name\": ${mud_core.json_escape(name)},\n")
+    out.push_str("    \"category\": ${mud_core.json_escape(category)},\n")
+    out.push_str("    \"author\": ${mud_core.json_escape(resolved_author)},\n")
+    out.push_str("    \"tags\": [")
+    for i in 0..tags.len() {
+        if i > 0u64 { out.push_str(", ") }
+        out.push_str(mud_core.json_escape(tags[i]))
+    }
+    out.push_str("],\n")
+    out.push_str("    \"notes\": ${mud_core.json_escape(notes)}\n")
+    out.push_str("  },\n")
+    out.push_str("  \"params\": {")
+    if !spec.params.is_empty() { out.push_str("\n") }
+    for i in 0..spec.params.len() {
+        let p = spec.params[i]
+        let v = if i < values.len() && std.f32.is_finite(values[i]) { values[i] } else { p.default_val }
+        out.push_str("    ${mud_core.json_escape(p.id)}: ")
+        if p.unit == .Bool {
+            out.push_str(if v >= 0.5f32 { "true" } else { "false" })
+        } else if !p.choices.is_empty() {
+            out.push_str(mud_core.json_escape(choice_label_for(p, v)))
+        } else {
+            out.push_str(format_json_number(v))
+        }
+        if i + 1u64 < spec.params.len() { out.push_str(",") }
+        out.push_str("\n")
+    }
+    out.push_str(if spec.params.is_empty() { "}\n" } else { "  }\n" })
+    out.push_str("}\n")
+    std.bytes.Bytes.into_str(move out) ?? "{}\n"
+}
+
+pub fn decode_params_object(spec: mud.PluginSpec, pcur: std.json.Cursor, mut vals: Vec<f32>) -> bool {
+    let cur = pcur
+    loop {
+        let nf = try { cur.next_field()? } catch { _ => return false }
+        let .Some(pf) = nf else { break }
+        let pid = try { pf.key_str()? } catch { _ => return false }
+        let .Some(idx) = find_param_idx(spec, pid) else { continue }
+        let p = spec.params[idx]
+        let vk = try { pf.value.kind()? } catch { _ => continue }
+        match vk {
+            .Bool => {
+                let b = try { pf.value.as_bool()? } catch { _ => continue }
+                if p.unit == .Bool {
+                    vals[idx] = if b { p.max_val } else { p.min_val }
+                }
+            },
+            .Str => {
+                let lbl = try { pf.value.as_str()? } catch { _ => continue }
+                if !p.choices.is_empty() {
+                    let matched = false
+                    for ch in p.choices {
+                        if ch.label == lbl { vals[idx] = ch.value; matched = true; break }
+                    }
+                    if !matched {
+                        let lo = mud_core.ascii_lower(lbl)
+                        for ch in p.choices {
+                            if mud_core.ascii_lower(ch.label) == lo { vals[idx] = ch.value; break }
+                        }
+                    }
+                }
+            },
+            .Number => {
+                let n = try { pf.value.as_f64()? } catch { _ => continue }
+                if !std.f64.is_finite(n) { continue }
+                if p.unit == .Bool {
+                    vals[idx] = if n >= 0.5 { p.max_val } else { p.min_val }
+                } else if !p.choices.is_empty() {
+                    let clamped = std.f64.clamp(n, p.min_val.to_f64(), p.max_val.to_f64()).to_f32()
+                    vals[idx] = p.choices[choice_index_for_value(p, clamped)].value
+                } else {
+                    vals[idx] = std.f64.clamp(n, p.min_val.to_f64(), p.max_val.to_f64()).to_f32()
+                }
+            },
+            _ => (),
+        }
+    }
+    true
+}
+
+pub fn decode_mudpreset_cursor(
+    spec: mud.PluginSpec,
+    root: std.json.Cursor,
+    scope: PresetScope,
+    default_name: str,
+    default_category: str,
+    file_path: str,
+) -> Option<PresetRecord> {
+    let rk = try { root.kind()? } catch { _ => return .None }
+    if !(rk is .Object) { return .None }
+
+    let fmt = ""
+    let version_ok = false
+    let plugin_code = ""
+    let meta_name = ""
+    let meta_category = ""
+    let meta_author = ""
+    let meta_notes = ""
+    let meta_tags: Vec<str> = []
+    let has_params = false
+    let vals = default_values(spec)
+
+    let cur = root
+    loop {
+        let nf = try { cur.next_field()? } catch { _ => return .None }
+        let .Some(f) = nf else { break }
+        let key = try { f.key_str()? } catch { _ => return .None }
+        if key == "format" {
+            fmt = try { f.value.as_str()? } catch { _ => return .None }
+        } else if key == "version" {
+            let v = try { f.value.as_f64()? } catch { _ => return .None }
+            if v == 1.0 { version_ok = true }
+        } else if key == "plugin" {
+            let pk = try { f.value.kind()? } catch { _ => continue }
+            if pk is .Object {
+                let pc = f.value
+                loop {
+                    let pnf = try { pc.next_field()? } catch { _ => break }
+                    let .Some(pf) = pnf else { break }
+                    let pk_name = try { pf.key_str()? } catch { _ => break }
+                    if pk_name == "code" || pk_name == "id" {
+                        let c = try { pf.value.as_str()? } catch { _ => "" }
+                        if !c.is_empty() { plugin_code = c }
+                    }
+                }
+            }
+        } else if key == "meta" {
+            let mk = try { f.value.kind()? } catch { _ => continue }
+            if mk is .Object {
+                let mc = f.value
+                loop {
+                    let mnf = try { mc.next_field()? } catch { _ => break }
+                    let .Some(mf) = mnf else { break }
+                    let mkey = try { mf.key_str()? } catch { _ => break }
+                    if mkey == "name" {
+                        meta_name = try { mf.value.as_str()? } catch { _ => "" }
+                    } else if mkey == "category" {
+                        meta_category = try { mf.value.as_str()? } catch { _ => "" }
+                    } else if mkey == "author" {
+                        meta_author = try { mf.value.as_str()? } catch { _ => "" }
+                    } else if mkey == "notes" {
+                        meta_notes = try { mf.value.as_str()? } catch { _ => "" }
+                    } else if mkey == "tags" {
+                        let tk = try { mf.value.kind()? } catch { _ => continue }
+                        if tk is .Array {
+                            let tc = mf.value
+                            loop {
+                                let te = try { tc.next_elem()? } catch { _ => break }
+                                let .Some(el) = te else { break }
+                                let ts = try { el.as_str()? } catch { _ => continue }
+                                meta_tags.push(ts)
+                            }
+                        }
+                    }
+                }
+            }
+        } else if key == "params" {
+            let pk = try { f.value.kind()? } catch { _ => return .None }
+            if !(pk is .Object) { return .None }
+            if !decode_params_object(spec, f.value, mut vals) { return .None }
+            has_params = true
+        }
+    }
+
+    if fmt != PRESET_FORMAT || !version_ok || !has_params { return .None }
+    if !plugin_code.is_empty() && plugin_code != spec.code { return .None }
+
+    let final_name = if meta_name.trim().is_empty() { default_name.trim() } else { meta_name.trim() }
+    if final_name.is_empty() { final_name = "Untitled" }
+    let final_cat = sanitize_category(if meta_category.trim().is_empty() { default_category } else { meta_category })
+    let qn = if final_cat.is_empty() { final_name.clone() } else { "$final_cat/$final_name" }
+    let id = match scope {
+        .Init => "init",
+        .Factory => "factory:$qn",
+        .User => "user:$qn",
+        .Imported => "imported:$qn",
+    }
+
+    .Some(PresetRecord {
+        scope,
+        id,
+        name: final_name,
+        category: final_cat,
+        author: meta_author,
+        tags: move meta_tags,
+        notes: meta_notes,
+        file_path: file_path.clone(),
+        values: move vals,
+    })
+}
+
+pub fn decode_mudpreset_text(
+    spec: mud.PluginSpec,
+    text: str,
+    scope: PresetScope,
+    default_name: str = "",
+    default_category: str = "",
+    file_path: str = "",
+) -> Option<PresetRecord> {
+    if text.len() > MAX_PRESET_FILE_BYTES { return .None }
+    let cur = std.json.Cursor.new(text)
+    decode_mudpreset_cursor(spec, cur, scope, default_name, default_category, file_path)
+}
+
+// --- Pure-Blood PresetManager ---
+
+pub struct PresetManager {
+    spec: mud.PluginSpec
+    pub user_dir: str
+    pub factory: Vec<PresetRecord> = []
+    pub user: Vec<PresetRecord> = []
+    pub active: ActivePreset = ActivePreset {}
+    pub revision: u64 = 1u64
+}
+
+pub fn PresetManager.new(
+    spec: mud.PluginSpec,
+    factory_bundle_json: str,
+    user_dir: str,
+) -> PresetManager {
+    let defs = default_values(spec)
+    let mgr = PresetManager {
+        spec: spec.clone(),
+        user_dir: user_dir.clone(),
+        active: ActivePreset {
+            scope: .Init,
+            id: "init",
+            name: "Init",
+            category: "",
+            author: spec.vendor.clone(),
+            tags: [],
+            notes: "Default parameter values",
+            file_path: "",
+            baseline: defs,
+        },
+        revision: 1u64,
+    }
+    mgr.load_factory_bundle(factory_bundle_json)
+    mgr
+}
+
+pub fn PresetManager.load_factory_bundle(mut m: PresetManager, bundle_json: str) {
+    m.factory.clear()
+    let trimmed = bundle_json.trim()
+    if trimmed.is_empty() { return }
+    let cur = std.json.Cursor.new(trimmed)
+    let k = try { cur.kind()? } catch { _ => return }
+    if !(k is .Array) { return }
+    let idx = 0u64
+    loop {
+        let ne = try { cur.next_elem()? } catch { _ => break }
+        let .Some(el) = ne else { break }
+        idx += 1u64
+        if decode_mudpreset_cursor(m.spec, el, .Factory, "Preset $idx", "", "") is .Some(rec) {
+            m.factory.push(move rec)
+        }
+    }
+}
+
+fn scan_user_dir_rec(
+    spec: mud.PluginSpec,
+    dir: str,
+    rel_cat: str,
+    mut out: Vec<PresetRecord>,
+) needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(dir) ?? []
+    let names: Vec<str> = []
+    let is_dir_map: Map<str, bool> = Map.new()
+    for e in entries {
+        if e.name.starts_with(".") { continue }
+        names.push(e.name.clone())
+        is_dir_map.insert(e.name.clone(), e.kind == .Dir)
+    }
+    names.sort_by { a, b =>
+        let la = mud_core.ascii_lower(a)
+        let lb = mud_core.ascii_lower(b)
+        if la < lb { .Less } else if la > lb { .Greater }
+        else if a < b { .Less } else if a > b { .Greater } else { .Equal }
+    }
+    for name in names {
+        let full = std.path.join(dir, name)
+        let is_dir = is_dir_map.lookup(name) ?? false
+        if is_dir {
+            let sub_cat = if rel_cat.is_empty() { name.clone() } else { "$rel_cat/$name" }
+            scan_user_dir_rec(spec, full, sub_cat, mut out)
+        } else if name.ends_with(".mudpreset") {
+            let stem_v: view str = name[0..(name.len() - 10u64)]
+            let stem = stem_v.to_owned()
+            let text_opt: Option<str> = try { .Some(std.sys.Fs.read_text(full)?) } catch { _ => .None }
+            if text_opt is .Some(txt) {
+                if decode_mudpreset_text(spec, txt, .User, stem, rel_cat, full) is .Some(rec) {
+                    out.push(move rec)
+                }
+            }
+        }
+    }
+}
+
+/// Rescan the user preset directory from disk.
+pub fn PresetManager.rescan(mut m: PresetManager) needs { std.sys.Fs } {
+    m.user.clear()
+    if m.user_dir.is_empty() { return }
+    if !(std.sys.Fs.exists(m.user_dir) ?? false) { return }
+    scan_user_dir_rec(m.spec, m.user_dir, "", mut m.user)
+    m.revision += 1u64
+}
+
+/// Total browsable presets: 1 (Init) + factory + user.
+pub fn PresetManager.count(m: PresetManager) -> u64 {
+    1u64 + m.factory.len() + m.user.len()
+}
+
+pub fn PresetManager.get(m: PresetManager, index: u64) -> Option<PresetRecord> {
+    if index == 0u64 {
+        return .Some(PresetRecord {
+            scope: .Init,
+            id: "init",
+            name: "Init",
+            category: "",
+            author: m.spec.vendor.clone(),
+            tags: [],
+            notes: "Default parameter values",
+            file_path: "",
+            values: default_values(m.spec),
+        })
+    }
+    let f_idx = index - 1u64
+    if f_idx < m.factory.len() {
+        return .Some(m.factory[f_idx].clone())
+    }
+    let u_idx = f_idx - m.factory.len()
+    if u_idx < m.user.len() {
+        return .Some(m.user[u_idx].clone())
+    }
+    .None
+}
+
+pub fn PresetManager.active_index(m: PresetManager) -> Option<u64> {
+    if m.active.scope == .Init { return .Some(0u64) }
+    if m.active.scope == .Factory {
+        for i in 0..m.factory.len() {
+            if m.factory[i].id == m.active.id { return .Some(1u64 + i) }
+        }
+    }
+    if m.active.scope == .User {
+        for i in 0..m.user.len() {
+            if !m.active.file_path.is_empty() && m.user[i].file_path == m.active.file_path {
+                return .Some(1u64 + m.factory.len() + i)
+            }
+            if m.user[i].id == m.active.id {
+                return .Some(1u64 + m.factory.len() + i)
+            }
+        }
+    }
+    .None
+}
+
+fn PresetManager.activate_record(mut m: PresetManager, rec: PresetRecord) -> Vec<f32> {
+    let vals = rec.values.clone()
+    m.active = ActivePreset {
+        scope: rec.scope,
+        id: rec.id.clone(),
+        name: rec.name.clone(),
+        category: rec.category.clone(),
+        author: rec.author.clone(),
+        tags: rec.tags.clone(),
+        notes: rec.notes.clone(),
+        file_path: rec.file_path.clone(),
+        baseline: rec.values.clone(),
+    }
+    m.revision += 1u64
+    vals
+}
+
+pub fn PresetManager.load_init(mut m: PresetManager) -> Vec<f32> {
+    let rec = m.get(0u64) ?? PresetRecord { values: default_values(m.spec) }
+    m.activate_record(rec)
+}
+
+pub fn PresetManager.load_index(mut m: PresetManager, index: u64) -> Option<Vec<f32>> {
+    let .Some(rec) = m.get(index) else { return .None }
+    .Some(m.activate_record(rec))
+}
+
+pub fn PresetManager.load_by_id(mut m: PresetManager, id: str) -> Option<Vec<f32>> {
+    if id == "init" || mud_core.ascii_lower(id) == "init" {
+        return .Some(m.load_init())
+    }
+    for i in 0..m.factory.len() {
+        if m.factory[i].id == id || m.factory[i].qualified_name() == id {
+            return .Some(m.activate_record(m.factory[i].clone()))
+        }
+    }
+    for i in 0..m.user.len() {
+        if m.user[i].id == id || m.user[i].qualified_name() == id || m.user[i].file_path == id {
+            return .Some(m.activate_record(m.user[i].clone()))
+        }
+    }
+    .None
+}
+
+/// Step to previous or next preset with wrap-around (`delta = -1` for prev, `+1` for next).
+pub fn PresetManager.step(mut m: PresetManager, delta: i64) -> Vec<f32> {
+    let total = m.count()
+    if total == 0u64 { return default_values(m.spec) }
+    let cur = m.active_index() ?? 0u64
+    let signed = cur.to_i64() + delta
+    let wrapped = ((signed % total.to_i64()) + total.to_i64()) % total.to_i64()
+    m.load_index(wrapped.to_u64()) ?? m.load_init()
+}
+
+pub fn PresetManager.prev(mut m: PresetManager) -> Vec<f32> { m.step(-1i64) }
+pub fn PresetManager.next(mut m: PresetManager) -> Vec<f32> { m.step(1i64) }
+
+/// Uniform `*` dirty tracking against the active preset baseline.
+pub fn PresetManager.is_dirty(m: PresetManager, current_values: [f32]) -> bool {
+    values_differ(m.spec, current_values, m.active.baseline)
+}
+
+pub fn PresetManager.display_label(m: PresetManager, current_values: [f32]) -> str {
+    let base = if m.active.name.is_empty() { "Init" } else { m.active.name.clone() }
+    if m.is_dirty(current_values) { "${base}*" } else { base }
+}
+
+fn target_preset_path(user_dir: str, category: str, name: str) -> str {
+    let clean_name = sanitize_segment(name, false)
+    let clean_cat = sanitize_category(category)
+    let dir = if clean_cat.is_empty() {
+        user_dir.clone()
+    } else {
+        let d = user_dir.clone()
+        for seg in clean_cat.split("/") {
+            d = std.path.join(d, seg)
+        }
+        d
+    }
+    std.path.join(dir, "${clean_name}.mudpreset")
+}
+
+/// Atomic temp + fsync (`SyncMode.Stable`) + rename write.
+fn write_preset_durable(path: str, json: str) -> bool needs { std.sys.Fs } {
+    let parent = std.path.parent(path) ?? ""
+    if !parent.is_empty() {
+        let ok_dir = try { std.sys.Fs.make_dir_all(parent)?; true } catch { _ => false }
+        if !ok_dir { return false }
+    }
+    let bytes: [u8] = json
+    try {
+        std.sys.Fs.write_durable(path, bytes, .Stable)?
+        true
+    } catch {
+        _ => false
+    }
+}
+
+/// Save changes back to the currently active User preset (fails with `NeedsSaveAs`
+/// if the active preset is Init, Factory, or Imported).
+pub fn PresetManager.save(mut m: PresetManager, current_values: [f32]) -> SaveResult needs { std.sys.Fs } {
+    if m.active.scope != .User || m.active.file_path.is_empty() {
+        return .NeedsSaveAs
+    }
+    let json = encode_mudpreset_json(
+        m.spec,
+        m.active.name,
+        m.active.category,
+        m.active.author,
+        m.active.tags,
+        m.active.notes,
+        current_values,
+    )
+    if !write_preset_durable(m.active.file_path, json) {
+        return .Failed
+    }
+    m.active.baseline = []
+    for v in current_values { m.active.baseline.push(v) }
+    m.rescan()
+    .Saved
+}
+
+/// Save As a new (or overwritten) User preset in the vendor-scoped user directory.
+pub fn PresetManager.save_as(
+    mut m: PresetManager,
+    raw_name: str,
+    raw_category: str,
+    author: str,
+    notes: str,
+    current_values: [f32],
+    overwrite: bool,
+) -> SaveResult needs { std.sys.Fs } {
+    if m.user_dir.is_empty() { return .Failed }
+    let trimmed = raw_name.trim()
+    if trimmed.is_empty() || mud_core.ascii_lower(trimmed) == "init" {
+        return .InvalidName
+    }
+    let clean_name = sanitize_segment(trimmed, false)
+    let clean_cat = sanitize_category(raw_category)
+    let path = target_preset_path(m.user_dir, clean_cat, clean_name)
+    if !overwrite && (std.sys.Fs.exists(path) ?? false) {
+        return .AlreadyExists
+    }
+    let json = encode_mudpreset_json(
+        m.spec,
+        clean_name,
+        clean_cat,
+        author,
+        [],
+        notes,
+        current_values,
+    )
+    if !write_preset_durable(path, json) {
+        return .Failed
+    }
+    let qn = if clean_cat.is_empty() { clean_name.clone() } else { "$clean_cat/$clean_name" }
+    let base: Vec<f32> = []
+    for v in current_values { base.push(v) }
+    m.active = ActivePreset {
+        scope: .User,
+        id: "user:$qn",
+        name: clean_name,
+        category: clean_cat,
+        author: if author.is_empty() { m.spec.vendor.clone() } else { author.clone() },
+        tags: [],
+        notes: notes.clone(),
+        file_path: path,
+        baseline: move base,
+    }
+    m.rescan()
+    .Saved
+}
+
+/// Rename the currently active User preset on disk atomically.
+pub fn PresetManager.rename_active(
+    mut m: PresetManager,
+    new_raw_name: str,
+    new_raw_category: str,
+    current_values: [f32],
+    overwrite: bool,
+) -> SaveResult needs { std.sys.Fs } {
+    if m.active.scope != .User || m.active.file_path.is_empty() {
+        return .NeedsSaveAs
+    }
+    let trimmed = new_raw_name.trim()
+    if trimmed.is_empty() || mud_core.ascii_lower(trimmed) == "init" {
+        return .InvalidName
+    }
+    let clean_name = sanitize_segment(trimmed, false)
+    let clean_cat = sanitize_category(new_raw_category)
+    let new_path = target_preset_path(m.user_dir, clean_cat, clean_name)
+    let old_path = m.active.file_path.clone()
+    if new_path != old_path && !overwrite && (std.sys.Fs.exists(new_path) ?? false) {
+        return .AlreadyExists
+    }
+    let json = encode_mudpreset_json(
+        m.spec,
+        clean_name,
+        clean_cat,
+        m.active.author,
+        m.active.tags,
+        m.active.notes,
+        current_values,
+    )
+    if !write_preset_durable(new_path, json) {
+        return .Failed
+    }
+    if new_path != old_path {
+        std.sys.Fs.remove(old_path) ?? ()
+    }
+    let qn = if clean_cat.is_empty() { clean_name.clone() } else { "$clean_cat/$clean_name" }
+    let base: Vec<f32> = []
+    for v in current_values { base.push(v) }
+    m.active.id = "user:$qn"
+    m.active.name = clean_name
+    m.active.category = clean_cat
+    m.active.file_path = new_path
+    m.active.baseline = move base
+    m.rescan()
+    .Saved
+}
+
+/// Delete the currently active User preset file from disk and switch active provenance to Init.
+pub fn PresetManager.delete_active(mut m: PresetManager) -> bool needs { std.sys.Fs } {
+    if m.active.scope != .User || m.active.file_path.is_empty() {
+        return false
+    }
+    let ok = try { std.sys.Fs.remove(m.active.file_path)?; true } catch { _ => false }
+    if !ok { return false }
+    m.active.scope = .Init
+    m.active.id = "init"
+    m.active.name = "Init"
+    m.active.category = ""
+    m.active.file_path = ""
+    m.active.baseline = default_values(m.spec)
+    m.rescan()
+    true
+}
+
+/// Copy current live parameter state to clipboard as canonical `.mudpreset` v1 JSON.
+pub fn PresetManager.copy_json(m: PresetManager, current_values: [f32]) -> str {
+    encode_mudpreset_json(
+        m.spec,
+        m.active.name,
+        m.active.category,
+        m.active.author,
+        m.active.tags,
+        m.active.notes,
+        current_values,
+    )
+}
+
+/// Paste canonical `.mudpreset` v1 JSON from clipboard, returning resolved parameter values.
+pub fn PresetManager.paste_json(mut m: PresetManager, json: str) -> Option<Vec<f32>> {
+    let .Some(rec) = decode_mudpreset_text(m.spec, json, .Imported, "Pasted", "", "") else {
+        return .None
+    }
+    .Some(m.activate_record(rec))
+}
+
+/// Load a preset for CLAP `clap_plugin_preset_load.from_location`.
+pub fn PresetManager.load_clap_location(
+    mut m: PresetManager,
+    location_kind: u32,
+    location: str,
+    load_key: str,
+) -> Option<Vec<f32>> needs { std.sys.Fs } {
+    if location_kind == CLAP_PRESET_LOCATION_PLUGIN {
+        let key = if !load_key.is_empty() { load_key } else { location }
+        return m.load_by_id(key)
+    }
+    if location_kind == CLAP_PRESET_LOCATION_FILE && !location.is_empty() {
+        let txt: str = try { std.sys.Fs.read_text(location)? } catch { _ => return .None }
+        let fname = std.path.file_name_in(std.path.host_flavor(), location) ?? "Imported"
+        let stem = if fname.ends_with(".mudpreset") {
+            let sv: view str = fname[0..(fname.len() - 10u64)]
+            sv.to_owned()
+        } else { fname }
+        let .Some(rec) = decode_mudpreset_text(m.spec, txt, .Imported, stem, "", location) else {
+            return .None
+        }
+        return .Some(m.activate_record(rec))
+    }
+    .None
+}
+
+/// Export a JSON index of all discoverable presets (Init + Factory + User) for
+/// `clap_preset_discovery_factory` and Track 2's host preset chrome bar.
+pub fn PresetManager.discovery_json(m: PresetManager) -> str {
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("[")
+    let total = m.count()
+    for i in 0..total {
+        if i > 0u64 { out.push_str(",") }
+        if m.get(i) is .Some(rec) {
+            out.push_str("{\"index\":$i,\"scope\":${mud_core.json_escape(rec.scope.as_str())}")
+            out.push_str(",\"id\":${mud_core.json_escape(rec.id)}")
+            out.push_str(",\"name\":${mud_core.json_escape(rec.name)}")
+            out.push_str(",\"category\":${mud_core.json_escape(rec.category)}")
+            out.push_str(",\"author\":${mud_core.json_escape(rec.author)}")
+            out.push_str(",\"path\":${mud_core.json_escape(rec.file_path)}}")
+        }
+    }
+    out.push_str("]")
+    std.bytes.Bytes.into_str(move out) ?? "[]"
+}

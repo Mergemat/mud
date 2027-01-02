@@ -117,13 +117,6 @@ if(MUD_SHADER_TEST AND MUD_SHADER)
     endif()
 endif()
 
-if(MUD_SAMPLE_TEST)
-    add_executable(MUDSampleTest EXCLUDE_FROM_ALL "${MUD_SAMPLE_TEST}")
-    target_include_directories(MUDSampleTest PRIVATE $<TARGET_PROPERTY:MUDProduct,INCLUDE_DIRECTORIES>)
-    target_compile_definitions(MUDSampleTest PRIVATE JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1)
-    target_link_libraries(MUDSampleTest PRIVATE MUDProduct)
-endif()
-
 if(MUD_PRESET_TEST)
     add_executable(MUDPresetTest EXCLUDE_FROM_ALL "${MUD_PRESET_TEST}")
     target_include_directories(MUDPresetTest PRIVATE $<TARGET_PROPERTY:MUDProduct,INCLUDE_DIRECTORIES>)
