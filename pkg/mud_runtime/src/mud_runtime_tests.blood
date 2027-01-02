@@ -442,3 +442,88 @@ impl mud.Plugin for WarmPreset {
         assert removed.presets.len() == 2u64
     }
 }
+
+test "discover and compile plugin with optional mud.UiController exports" {
+    provide { std.sys.Host, std.os.Libc, DlKernel } {
+        let base = std.sys.Env.var("TMPDIR") ?? (std.sys.Env.var("TEMP") ?? "/tmp")
+        let seed = std.sys.Fs.temp_seed("mud-uictrl-test")
+        let dir = std.os.temp_name(base, "mud-uictrl-test", seed.0, seed.1)
+        std.sys.Fs.create_dir(dir)?
+        defer { std.sys.Fs.remove_tree(dir) ?? () }
+
+        let src_path = std.path.join(dir, "CustomUi.blood")
+        let src = r##"namespace plugin
+
+@derive(Copy)
+pub struct CustomUi {}
+
+impl mud.Plugin for CustomUi {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "CustomUi",
+            code: "Cuix",
+            params: [
+                mud.Param.ms("retune", 10.0, 0.0, 180.0, mud.ParamOpts { label: "Retune", smooth_ms: 0.0f32 }),
+            ],
+        }
+    }
+    fn new() -> CustomUi { CustomUi {} }
+    fn prepare(mut _p: CustomUi, _rate: f64) {}
+    fn reset(mut _p: CustomUi) {}
+    fn process(mut _p: CustomUi, mut ctx: mud.Frame) {
+        ctx.telemetry(0u64, ctx.param(0u64).to_f32())
+    }
+}
+
+pub fn view() -> mud.View {
+    let v = mud.View.new(480u64, 240u64)
+    v.knob("retune", 20.0, 20.0, 80.0, 80.0, mud.KnobOpts { taper: "log", knee: 2.0 })
+    v.button("gear", 400.0, 12.0, 60.0, 26.0, mud.ButtonOpts { label: "Gear", toggle: true })
+    v.canvas("grid", 20.0, 120.0, 440.0, 100.0)
+    v
+}
+
+@derive(Copy)
+pub struct CustomUiCtrl {
+    clicks: u64 = 0u64
+}
+
+impl mud.UiController for CustomUiCtrl {
+    fn new() -> CustomUiCtrl { CustomUiCtrl {} }
+    fn on_frame(mut _ui: CustomUiCtrl, mut ctx: mud.UiContext) {
+        ctx.set_uniform(0u64, ctx.telemetry(0u64))
+    }
+    fn on_click(mut ui: CustomUiCtrl, mut ctx: mud.UiContext, button_id: str) {
+        if button_id == "gear" {
+            ui.clicks += 1u64
+            ctx.request_repaint()
+        }
+    }
+    fn on_pointer(mut _ui: CustomUiCtrl, mut _ctx: mud.UiContext, _canvas_id: str, _ev: mud.PointerEvent) {}
+    fn draw_canvas(_ui: CustomUiCtrl, _ctx: mud.UiContext, _canvas_id: str, mut p: mud.CanvasPainter) {
+        p.fill_rounded_rect(4.0, 4.0, p.width - 8.0, p.height - 8.0, 4.0, mud.hex("#253042"))
+    }
+}
+"##
+        mud_core.write_text_file(src_path, src)?
+        let proj = discover_project(src_path)?
+        assert proj.ui_controller_type == "CustomUiCtrl"
+        assert proj.clap_abi_source.contains("mud_ui.abi_create_with<CustomUiCtrl>")
+        assert proj.clap_abi_source.contains("mud_ui_get_custom_uniforms")
+        assert proj.clap_abi_source.contains("mud_ui_set_telemetry")
+        assert proj.clap_abi_source.contains("mud_clap_telemetry_read")
+
+        // Verify DSP cdylib + metadata introspection compiles cleanly with ONLY `mud` SDK dep
+        let c = compile_plugin(src_path)?
+        let parsed_view: mud.View = std.json.decode<mud.View>(c.view_json)?
+        assert parsed_view.items.len() == 3u64
+        assert parsed_view.items[0].node_json.contains("\"taper\":\"log\"")
+        assert parsed_view.items[1].node_json.contains("\"type\":\"Button\"")
+        assert parsed_view.items[2].node_json.contains("\"type\":\"Canvas\"")
+
+        // Verify full CLAP+UI staticlib artifact compiles cleanly with `CustomUiCtrl` wired in!
+        let lib_out = std.path.join(dir, "libcustom_ui.a")
+        let _ = build_clap_artifact(proj, "staticlib", lib_out, "dev")?
+        assert std.sys.Fs.exists(lib_out) ?? false
+    }
+}

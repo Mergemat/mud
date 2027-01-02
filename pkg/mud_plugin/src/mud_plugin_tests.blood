@@ -389,3 +389,57 @@ test "lock-free SPSC AnalysisRing push, pop, overflow, and GUI headless fallback
     gui.attach(ClapGuiCallbacks { attached: 1u32, default_width: 800u32, default_height: 480u32 })
     assert(gui.is_attached() && gui.width == 800u32 && gui.height == 480u32)
 }
+
+@derive(Copy)
+struct TestTelemetryFx {}
+
+impl mud.Plugin for TestTelemetryFx {
+    fn spec() -> mud.PluginSpec {
+        mud.PluginSpec {
+            name: "TelemetryFx",
+            code: "TelF",
+            params: [
+                mud.Param.float("pitch", 61.0, 24.0, 96.0, mud.ParamOpts { smooth_ms: 0.0f32 }),
+            ],
+        }
+    }
+    fn new() -> TestTelemetryFx { TestTelemetryFx {} }
+    fn prepare(mut _p: TestTelemetryFx, _rate: f64) {}
+    fn reset(mut _p: TestTelemetryFx) {}
+    fn process(mut _p: TestTelemetryFx, mut ctx: mud.Frame) {
+        let p = ctx.param(0u64)
+        ctx.telemetry(0u64, p.to_f32())
+        ctx.telemetry(1u64, (p + 1.0).to_f32())
+        ctx.telemetry(2u64, 12.5f32)
+        ctx.telemetry(3u64, 1.0f32)
+    }
+}
+
+test "audio-to-UI lock-free custom telemetry channel in process() and AnalysisRing" {
+    let inst = ClapPluginInstance.create<TestTelemetryFx>("", "")
+    assert(inst.init())
+    assert(inst.activate(48000.0, 1u32, 128u32))
+    assert(inst.start_processing())
+
+    let l = [0.25f32; 32]
+    let r = [0.25f32; 32]
+    let empty_s: [f32; 0] = []
+    let in_ev: [ClapEvent; 0] = []
+    let out_ev: [ClapEvent; 4] = [ClapEvent {}; 4]
+    let out_cnt = 0u32
+    let st = inst.process(mut l, mut r, empty_s, empty_s, ClapTransport {}, in_ev, mut out_ev, mut out_cnt)
+    assert(st == CLAP_PROCESS_CONTINUE)
+
+    // 1. Lock-free AtomicTelemetry read
+    let tbuf: [f32; 8] = [0.0f32; 8]
+    let tn = inst.telemetry.read(mut tbuf)
+    assert(tn == 4u32)
+    assert(std.f32.abs(tbuf[0] - 61.0f32) < 1.0e-5f32)
+    assert(std.f32.abs(tbuf[1] - 62.0f32) < 1.0e-5f32)
+    assert(std.f32.abs(tbuf[2] - 12.5f32) < 1.0e-5f32)
+    assert(std.f32.abs(tbuf[3] - 1.0f32) < 1.0e-5f32)
+
+    // 2. AnalysisRing snapshot carries telemetry too
+    let snap = inst.analysis.pop_latest()
+    assert(snap is .Some(s) && s.telemetry_count == 4u32 && std.f32.abs(s.telemetry[2] - 12.5f32) < 1.0e-5f32)
+}

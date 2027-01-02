@@ -1,0 +1,669 @@
+namespace mud_ui
+
+// Runtime bridge between `UiEngine` and optional pure-Blood `mud.UiController`s:
+// - Per-node / per-group dynamic overrides (`visible`, `opacity`, `disabled`, `text`, `color`, `active`)
+// - 60fps `on_frame` ticking, custom shader uniforms `u.custom[0..63]`, audio->UI telemetry
+// - Crisp SDF AA + SVG path + Inter text replay of `mud.CanvasPainter` commands
+// - Interactive `Button` widget renderer (default, ghost, accent, icon styles + SVG icon auto-centering)
+
+pub struct NodeOverride {
+    pub has_text: bool = false
+    pub text: str = ""
+    pub has_color: bool = false
+    pub color: Color = Color { r: 238u8, g: 243u8, b: 250u8, a: 255u8 }
+    pub has_visible: bool = false
+    pub visible: bool = true
+    pub has_opacity: bool = false
+    pub opacity: f64 = 1.0
+    pub has_disabled: bool = false
+    pub disabled: bool = false
+    pub has_active: bool = false
+    pub active: bool = false
+}
+
+fn ui_color_to_color(c: mud.UiColor) -> Color {
+    Color { r: c.r, g: c.g, b: c.b, a: c.a }
+}
+
+pub fn UiEngine.effective_visible(e: UiEngine, node: SceneNode) -> bool {
+    let vis = node.visible
+    if !node.group.is_empty() {
+        if e.overrides.lookup(node.group) is .Some(gov) && gov.has_visible {
+            if !gov.visible { return false }
+            vis = true
+        }
+    }
+    if !node.id.is_empty() {
+        if e.overrides.lookup(node.id) is .Some(ov) && ov.has_visible {
+            return ov.visible
+        }
+    }
+    vis
+}
+
+pub fn UiEngine.effective_disabled(e: UiEngine, node: SceneNode) -> bool {
+    let dis = node.disabled
+    if !node.group.is_empty() {
+        if e.overrides.lookup(node.group) is .Some(gov) && gov.has_disabled {
+            if gov.disabled { return true }
+            dis = false
+        }
+    }
+    if !node.id.is_empty() {
+        if e.overrides.lookup(node.id) is .Some(ov) && ov.has_disabled {
+            return ov.disabled
+        }
+    }
+    dis
+}
+
+pub fn UiEngine.effective_opacity(e: UiEngine, node: SceneNode) -> f64 {
+    let base = node.opacity
+    if !node.id.is_empty() {
+        if e.overrides.lookup(node.id) is .Some(ov) && ov.has_opacity {
+            base = ov.opacity
+        }
+    }
+    if !node.group.is_empty() {
+        if e.overrides.lookup(node.group) is .Some(gov) && gov.has_opacity {
+            base = base * gov.opacity
+        }
+    }
+    let clamped = std.f64.clamp(base, 0.0, 1.0)
+    if e.effective_disabled(node) && clamped > 0.45 {
+        return 0.45
+    }
+    clamped
+}
+
+pub fn UiEngine.effective_text_override(e: UiEngine, node: SceneNode) -> Option<str> {
+    if !node.id.is_empty() {
+        if e.overrides.lookup(node.id) is .Some(ov) && ov.has_text {
+            return .Some(ov.text.clone())
+        }
+    }
+    .None
+}
+
+pub fn UiEngine.effective_color(e: UiEngine, node: SceneNode) -> Color {
+    if !node.id.is_empty() {
+        if e.overrides.lookup(node.id) is .Some(ov) && ov.has_color {
+            return ov.color
+        }
+    }
+    node.color
+}
+
+pub fn UiEngine.effective_active(e: UiEngine, node: SceneNode) -> bool {
+    if !node.id.is_empty() {
+        if e.overrides.lookup(node.id) is .Some(ov) && ov.has_active {
+            return ov.active
+        }
+    }
+    node.button_active
+}
+
+pub fn UiEngine.set_node_visible(mut e: UiEngine, id: str, visible: bool) -> bool {
+    if id.is_empty() { return false }
+    let ov = e.overrides.lookup(id) ?? NodeOverride {}
+    if ov.has_visible && ov.visible == visible { return false }
+    ov.has_visible = true
+    ov.visible = visible
+    e.overrides.insert(id.clone(), move ov)
+    e.dirty = true
+    true
+}
+
+pub fn UiEngine.set_node_opacity(mut e: UiEngine, id: str, opacity: f64) -> bool {
+    if id.is_empty() { return false }
+    let c = std.f64.clamp(opacity, 0.0, 1.0)
+    let ov = e.overrides.lookup(id) ?? NodeOverride {}
+    if ov.has_opacity && std.f64.abs(ov.opacity - c) < 1.0e-4 { return false }
+    ov.has_opacity = true
+    ov.opacity = c
+    e.overrides.insert(id.clone(), move ov)
+    e.dirty = true
+    true
+}
+
+pub fn UiEngine.set_node_disabled(mut e: UiEngine, id: str, disabled: bool) -> bool {
+    if id.is_empty() { return false }
+    let ov = e.overrides.lookup(id) ?? NodeOverride {}
+    if ov.has_disabled && ov.disabled == disabled { return false }
+    ov.has_disabled = true
+    ov.disabled = disabled
+    e.overrides.insert(id.clone(), move ov)
+    e.dirty = true
+    true
+}
+
+pub fn UiEngine.set_node_text(mut e: UiEngine, id: str, text: str) -> bool {
+    if id.is_empty() { return false }
+    let ov = e.overrides.lookup(id) ?? NodeOverride {}
+    if ov.has_text && ov.text == text { return false }
+    ov.has_text = true
+    ov.text = text.clone()
+    e.overrides.insert(id.clone(), move ov)
+    e.dirty = true
+    true
+}
+
+pub fn UiEngine.clear_node_text(mut e: UiEngine, id: str) -> bool {
+    if id.is_empty() { return false }
+    let ov = e.overrides.lookup(id) ?? NodeOverride {}
+    if !ov.has_text { return false }
+    ov.has_text = false
+    ov.text = ""
+    e.overrides.insert(id.clone(), move ov)
+    e.dirty = true
+    true
+}
+
+pub fn UiEngine.set_node_color(mut e: UiEngine, id: str, col: Color) -> bool {
+    if id.is_empty() { return false }
+    let ov = e.overrides.lookup(id) ?? NodeOverride {}
+    if ov.has_color && ov.color == col { return false }
+    ov.has_color = true
+    ov.color = col
+    e.overrides.insert(id.clone(), move ov)
+    e.dirty = true
+    true
+}
+
+pub fn UiEngine.set_node_active(mut e: UiEngine, id: str, active: bool) -> bool {
+    if id.is_empty() { return false }
+    let ov = e.overrides.lookup(id) ?? NodeOverride {}
+    if ov.has_active && ov.active == active { return false }
+    ov.has_active = true
+    ov.active = active
+    e.overrides.insert(id.clone(), move ov)
+    e.dirty = true
+    true
+}
+
+pub fn UiEngine.set_telemetry(mut e: UiEngine, values: [f32]) {
+    let n = if values.len() < mud.MAX_UI_TELEMETRY { values.len() } else { mud.MAX_UI_TELEMETRY }
+    let changed = !e.has_explicit_telemetry || e.telemetry_count != n
+    for i in 0..n {
+        let v = if std.f32.is_finite(values[i]) { values[i] } else { 0.0f32 }
+        if std.f32.to_bits(e.telemetry[i]) != std.f32.to_bits(v) {
+            e.telemetry[i] = v
+            changed = true
+        }
+    }
+    for i in n..mud.MAX_UI_TELEMETRY {
+        if std.f32.to_bits(e.telemetry[i]) != 0u32 {
+            e.telemetry[i] = 0.0f32
+            changed = true
+        }
+    }
+    e.telemetry_count = n
+    e.has_explicit_telemetry = true
+    if changed { e.dirty = true }
+}
+
+pub fn UiEngine.get_custom_uniforms(e: UiEngine, mut out: [f32; 64]) {
+    for i in 0..mud.MAX_CUSTOM_UNIFORMS {
+        out[i] = e.custom_uniforms[i]
+    }
+}
+
+pub fn UiEngine.build_ui_context(e: UiEngine, dt: f64, canvas_w: f64, canvas_h: f64) -> mud.UiContext {
+    let np = e.params.len()
+    let ids: Vec<str> = Vec.with_capacity(np)
+    let vals: Vec<f64> = Vec.with_capacity(np)
+    let norms: Vec<f64> = Vec.with_capacity(np)
+    let mins: Vec<f64> = Vec.with_capacity(np)
+    let maxs: Vec<f64> = Vec.with_capacity(np)
+    for i in 0..np {
+        let p = e.params[i]
+        let v = if i < e.param_values.len() { e.param_values[i] } else { p.default_val.to_f64() }
+        ids.push(p.id.clone())
+        vals.push(v)
+        norms.push(param_to_norm(p, v))
+        mins.push(p.min_val.to_f64())
+        maxs.push(p.max_val.to_f64())
+    }
+
+    let telem: [f32; 32] = [0.0f32; 32]
+    let t_len = 0u64
+    if e.has_explicit_telemetry {
+        t_len = e.telemetry_count
+        for i in 0..t_len { telem[i] = e.telemetry[i] }
+    } else if !e.analysis.taps.is_empty() {
+        let nt = if e.analysis.taps.len() < mud.MAX_UI_TELEMETRY { e.analysis.taps.len() } else { mud.MAX_UI_TELEMETRY }
+        t_len = nt
+        for i in 0..nt { telem[i] = e.analysis.taps[i] }
+    }
+
+    let vis_map: Map<str, bool> = Map.new()
+    let act_map: Map<str, bool> = Map.new()
+    for node in e.scene.nodes {
+        if !node.group.is_empty() && !(vis_map.lookup(node.group) is .Some(_)) {
+            let gvis = if e.overrides.lookup(node.group) is .Some(gov) && gov.has_visible {
+                gov.visible
+            } else {
+                node.visible
+            }
+            vis_map.insert(node.group.clone(), gvis)
+        }
+        if !node.id.is_empty() {
+            vis_map.insert(node.id.clone(), e.effective_visible(node))
+            if node.kind == .Button {
+                act_map.insert(node.id.clone(), e.effective_active(node))
+            }
+        }
+    }
+
+    let gests: Vec<u64> = []
+    for k in e.ctrl_gesture_keys { gests.push(k) }
+
+    mud.UiContext {
+        dt,
+        time: e.time_sec,
+        frame: e.frame_count,
+        pointer_x: e.pointer_x,
+        pointer_y: e.pointer_y,
+        pointer_down: e.pointer_down,
+        canvas_width: canvas_w,
+        canvas_height: canvas_h,
+        analysis_live: e.analysis.live || e.has_explicit_telemetry,
+        sample_rate: e.analysis.sample_rate,
+        param_ids: move ids,
+        param_vals: move vals,
+        param_norms: move norms,
+        param_mins: move mins,
+        param_maxs: move maxs,
+        telemetry_vals: telem,
+        telemetry_len: t_len,
+        custom_uniforms: e.custom_uniforms,
+        uniforms_dirty: false,
+        visible_map: move vis_map,
+        active_map: move act_map,
+        active_gestures: move gests,
+        ops: [],
+        repaint_requested: false,
+    }
+}
+
+fn ctrl_gesture_find(e: UiEngine, idx: u64) -> i64 {
+    for i in 0..e.ctrl_gesture_keys.len() {
+        if e.ctrl_gesture_keys[i] == idx { return i.to_i64() }
+    }
+    -1i64
+}
+
+pub fn UiEngine.end_dangling_ctrl_gestures(mut e: UiEngine) {
+    if e.ctrl_gesture_keys.is_empty() { return }
+    let deltas: Vec<ParamDelta> = []
+    for i in 0..e.ctrl_gesture_keys.len() {
+        let u = e.ctrl_gesture_keys[i]
+        let start_v = e.ctrl_gesture_starts[i]
+        if u < e.params.len() {
+            emit_param_end(mut e, u)
+            let after = e.param_values[u]
+            if std.f64.abs(after - start_v) > 1.0e-7 {
+                deltas.push(ParamDelta { param_idx: u, before: start_v, after })
+            }
+        }
+    }
+    e.ctrl_gesture_keys.clear()
+    e.ctrl_gesture_starts.clear()
+    if !deltas.is_empty() {
+        e.undo.push_atomic(deltas)
+    }
+}
+
+pub fn UiEngine.apply_ui_context(mut e: UiEngine, ctx: mud.UiContext) -> bool {
+    let changed = false
+    if ctx.uniforms_dirty {
+        for i in 0..mud.MAX_CUSTOM_UNIFORMS {
+            if std.f32.to_bits(e.custom_uniforms[i]) != std.f32.to_bits(ctx.custom_uniforms[i]) {
+                e.custom_uniforms[i] = ctx.custom_uniforms[i]
+            }
+        }
+    }
+
+    for op in ctx.ops {
+        match op.kind {
+            .ParamBegin => {
+                if op.param_idx < e.params.len() && ctrl_gesture_find(e, op.param_idx) < 0 {
+                    e.ctrl_gesture_keys.push(op.param_idx)
+                    e.ctrl_gesture_starts.push(e.param_values[op.param_idx])
+                    emit_param_begin(mut e, op.param_idx)
+                }
+            },
+            .ParamSet => {
+                if op.param_idx < e.params.len() {
+                    let p = e.params[op.param_idx]
+                    let v = std.f64.clamp(op.fval, p.min_val.to_f64(), p.max_val.to_f64())
+                    emit_param_value(mut e, op.param_idx, v)
+                    changed = true
+                }
+            },
+            .ParamEnd => {
+                let pos = ctrl_gesture_find(e, op.param_idx)
+                if pos >= 0 {
+                    let u = op.param_idx
+                    let start_v = e.ctrl_gesture_starts[pos.to_u64()]
+                    let next_k: Vec<u64> = []
+                    let next_s: Vec<f64> = []
+                    for i in 0..e.ctrl_gesture_keys.len() {
+                        if i != pos.to_u64() {
+                            next_k.push(e.ctrl_gesture_keys[i])
+                            next_s.push(e.ctrl_gesture_starts[i])
+                        }
+                    }
+                    e.ctrl_gesture_keys = move next_k
+                    e.ctrl_gesture_starts = move next_s
+                    if u < e.params.len() {
+                        emit_param_end(mut e, u)
+                        let after = e.param_values[u]
+                        if std.f64.abs(after - start_v) > 1.0e-7 {
+                            e.undo.push_atomic([ParamDelta { param_idx: u, before: start_v, after }])
+                        }
+                    }
+                    changed = true
+                }
+            },
+            .ParamSetAtomic => {
+                if op.param_idx < e.params.len() {
+                    let before = e.param_values[op.param_idx]
+                    e.apply_single_param_atomic(op.param_idx, op.fval)
+                    if std.f64.abs(e.param_values[op.param_idx] - before) > 1.0e-7 {
+                        changed = true
+                    }
+                }
+            },
+            .SetText => {
+                if e.set_node_text(op.target_id, op.text) { changed = true }
+            },
+            .ClearText => {
+                if e.clear_node_text(op.target_id) { changed = true }
+            },
+            .SetColor => {
+                if e.set_node_color(op.target_id, ui_color_to_color(op.color)) { changed = true }
+            },
+            .SetVisible => {
+                if e.set_node_visible(op.target_id, op.bval) { changed = true }
+            },
+            .SetOpacity => {
+                if e.set_node_opacity(op.target_id, op.fval) { changed = true }
+            },
+            .SetDisabled => {
+                if e.set_node_disabled(op.target_id, op.bval) { changed = true }
+            },
+            .SetActive => {
+                if e.set_node_active(op.target_id, op.bval) { changed = true }
+            },
+        }
+    }
+
+    if ctx.repaint_requested {
+        e.dirty = true
+        changed = true
+    }
+    changed
+}
+
+/// Step the plugin's UI controller `on_frame(ctx)` with delta time `dt` (seconds).
+pub fn UiEngine.tick_controller<C: mud.UiController>(mut e: UiEngine, mut ctrl: C, dt: f64) -> bool {
+    let clamped_dt = if std.f64.is_finite(dt) { std.f64.clamp(dt, 0.0, 0.1) } else { 1.0 / 60.0 }
+    e.time_sec += clamped_dt
+    let ctx = e.build_ui_context(clamped_dt, 0.0, 0.0)
+    ctrl.on_frame(mut ctx)
+    e.apply_ui_context(ctx)
+}
+
+// --- Canvas Painter Command Replay (SDF AA + SVG Path + Inter Typography) ---
+
+pub fn replay_canvas_painter(mut fb: Framebuffer, painter: mud.CanvasPainter, dst: RectF) {
+    if dst.w <= 0.0 || dst.h <= 0.0 || painter.cmds.is_empty() { return }
+    let base_clip = fb.clip
+    let canvas_clip = dst.to_enclosing_i().intersect(base_clip)
+    if canvas_clip.is_empty() { return }
+
+    let sx = dst.w / std.f64.max(1.0, painter.width)
+    let sy = dst.h / std.f64.max(1.0, painter.height)
+    let sc = 0.5 * (sx + sy)
+
+    let clip_stack: Vec<RectI> = [canvas_clip]
+    fb.clip = canvas_clip
+
+    for cmd in painter.cmds {
+        match cmd.kind {
+            .FillRect => {
+                let r = RectF { x: dst.x + cmd.x * sx, y: dst.y + cmd.y * sy, w: cmd.w * sx, h: cmd.h * sy }
+                let col = ui_color_to_color(cmd.color)
+                fb.fill_rounded_rect(r, 0.0, col, col)
+            },
+            .StrokeRect => {
+                let r = RectF { x: dst.x + cmd.x * sx, y: dst.y + cmd.y * sy, w: cmd.w * sx, h: cmd.h * sy }
+                fb.stroke_rounded_rect(r, 0.0, cmd.stroke_width * sc, ui_color_to_color(cmd.color))
+            },
+            .FillRoundedRect => {
+                let r = RectF { x: dst.x + cmd.x * sx, y: dst.y + cmd.y * sy, w: cmd.w * sx, h: cmd.h * sy }
+                fb.fill_rounded_rect(r, cmd.r * sc, ui_color_to_color(cmd.color), ui_color_to_color(cmd.color2))
+            },
+            .StrokeRoundedRect => {
+                let r = RectF { x: dst.x + cmd.x * sx, y: dst.y + cmd.y * sy, w: cmd.w * sx, h: cmd.h * sy }
+                fb.stroke_rounded_rect(r, cmd.r * sc, cmd.stroke_width * sc, ui_color_to_color(cmd.color))
+            },
+            .FillEllipse => {
+                let r = RectF { x: dst.x + cmd.x * sx, y: dst.y + cmd.y * sy, w: cmd.w * sx, h: cmd.h * sy }
+                let col = ui_color_to_color(cmd.color)
+                fb.fill_ellipse(r, col, col)
+            },
+            .StrokeEllipse => {
+                let r = RectF { x: dst.x + cmd.x * sx, y: dst.y + cmd.y * sy, w: cmd.w * sx, h: cmd.h * sy }
+                fb.stroke_ellipse(r, cmd.stroke_width * sc, ui_color_to_color(cmd.color))
+            },
+            .Line => {
+                fb.draw_aa_line(
+                    dst.x + cmd.x * sx,
+                    dst.y + cmd.y * sy,
+                    dst.x + cmd.w * sx,
+                    dst.y + cmd.h * sy,
+                    cmd.stroke_width * sc,
+                    ui_color_to_color(cmd.color),
+                )
+            },
+            .Arc => {
+                fb.draw_arc(
+                    dst.x + cmd.x * sx,
+                    dst.y + cmd.y * sy,
+                    cmd.r * sc,
+                    cmd.a0,
+                    cmd.a1,
+                    cmd.stroke_width * sc,
+                    ui_color_to_color(cmd.color),
+                )
+            },
+            .FillPath => {
+                let vp = parse_svg_path(cmd.text, dst.x + cmd.x * sx, dst.y + cmd.y * sy, sc)
+                let col = ui_color_to_color(cmd.color)
+                fb.fill_path(vp, col, col, dst.y, dst.h)
+            },
+            .StrokePath => {
+                let vp = parse_svg_path(cmd.text, dst.x + cmd.x * sx, dst.y + cmd.y * sy, sc)
+                fb.stroke_path(vp, cmd.stroke_width * sc, ui_color_to_color(cmd.color))
+            },
+            .FillPolyline => {
+                if cmd.pts.len() >= 3u64 {
+                    let vp = VectorPath.new()
+                    vp.move_to(dst.x + cmd.pts[0].0 * sx, dst.y + cmd.pts[0].1 * sy)
+                    for i in 1..cmd.pts.len() {
+                        vp.line_to(dst.x + cmd.pts[i].0 * sx, dst.y + cmd.pts[i].1 * sy)
+                    }
+                    vp.close()
+                    let col = ui_color_to_color(cmd.color)
+                    fb.fill_path(vp, col, col, dst.y, dst.h)
+                }
+            },
+            .StrokePolyline => {
+                if cmd.pts.len() >= 2u64 {
+                    let vp = VectorPath.new()
+                    vp.move_to(dst.x + cmd.pts[0].0 * sx, dst.y + cmd.pts[0].1 * sy)
+                    for i in 1..cmd.pts.len() {
+                        vp.line_to(dst.x + cmd.pts[i].0 * sx, dst.y + cmd.pts[i].1 * sy)
+                    }
+                    if cmd.closed { vp.close() }
+                    fb.stroke_path(vp, cmd.stroke_width * sc, ui_color_to_color(cmd.color))
+                }
+            },
+            .Text => {
+                let tr = RectF { x: dst.x + cmd.x * sx, y: dst.y + cmd.y * sy, w: cmd.w * sx, h: cmd.h * sy }
+                fb.draw_text_aligned(cmd.text, tr, cmd.r * sc, ui_color_to_color(cmd.color), cmd.align, cmd.bold, false)
+            },
+            .PushClip => {
+                let cr = RectF { x: dst.x + cmd.x * sx, y: dst.y + cmd.y * sy, w: cmd.w * sx, h: cmd.h * sy }
+                let next_c = cr.to_enclosing_i().intersect(fb.clip)
+                clip_stack.push(next_c)
+                fb.clip = next_c
+            },
+            .PopClip => {
+                if clip_stack.len() > 1u64 {
+                    let _ = clip_stack.pop() ?? canvas_clip
+                    fb.clip = clip_stack[clip_stack.len() - 1u64]
+                }
+            },
+        }
+    }
+
+    fb.clip = base_clip
+}
+
+// --- Interactive `Button` Widget Renderer ---
+
+fn vector_path_bounds(vp: VectorPath) -> (bool, f64, f64, f64, f64) {
+    let found = false
+    let min_x = 1.0e18
+    let min_y = 1.0e18
+    let max_x = -1.0e18
+    let max_y = -1.0e18
+    for sp in vp.subpaths {
+        for pt in sp.pts {
+            found = true
+            if pt.x < min_x { min_x = pt.x }
+            if pt.y < min_y { min_y = pt.y }
+            if pt.x > max_x { max_x = pt.x }
+            if pt.y > max_y { max_y = pt.y }
+        }
+    }
+    (found, min_x, min_y, max_x, max_y)
+}
+
+@derive(Copy)
+pub struct ButtonVisualState {
+    pub has_fg_override: bool = false
+    pub hovered: bool = false
+    pub pressed: bool = false
+    pub active: bool = false
+    pub focused: bool = false
+}
+
+pub fn draw_button_node(
+    mut fb: Framebuffer,
+    node: SceneNode,
+    r: RectF,
+    scale: f64,
+    label: str,
+    fg_override: Color,
+    state: ButtonVisualState,
+) {
+    let rad = node.radius * scale
+    let is_ghost = node.button_style == "ghost" || node.button_style == "icon"
+    let is_accent = node.button_style == "accent"
+    let hovered = state.hovered
+    let pressed = state.pressed
+    let active = state.active
+    let focused = state.focused
+    let has_fg_override = state.has_fg_override
+
+    let bg = if node.has_fill {
+        if pressed { lerp_color(node.fill, rgb(255u8, 255u8, 255u8), 0.14) }
+        else if hovered { lerp_color(node.fill, rgb(255u8, 255u8, 255u8), 0.08) }
+        else { node.fill }
+    } else if is_ghost {
+        if pressed { rgba(177u8, 198u8, 255u8, 44u8) }
+        else if active { rgba(177u8, 198u8, 255u8, 32u8) }
+        else if hovered { rgba(255u8, 255u8, 255u8, 22u8) }
+        else { transparent() }
+    } else if is_accent {
+        if pressed { rgb(46u8, 108u8, 152u8) }
+        else if hovered { rgb(40u8, 94u8, 134u8) }
+        else { rgb(32u8, 76u8, 110u8) }
+    } else {
+        if pressed { rgb(38u8, 74u8, 104u8) }
+        else if active { rgb(30u8, 72u8, 100u8) }
+        else if hovered { rgb(34u8, 46u8, 66u8) }
+        else { rgb(25u8, 34u8, 49u8) }
+    }
+
+    if !bg.is_transparent() {
+        fb.fill_rounded_rect(r, rad, bg, bg)
+    }
+
+    let border = if focused {
+        rgb(128u8, 217u8, 238u8)
+    } else if node.has_stroke {
+        node.stroke
+    } else if is_ghost {
+        if active { rgba(177u8, 198u8, 255u8, 120u8) } else { transparent() }
+    } else if active {
+        rgb(88u8, 196u8, 232u8)
+    } else if hovered {
+        rgb(72u8, 96u8, 130u8)
+    } else {
+        rgb(48u8, 64u8, 88u8)
+    }
+    if !border.is_transparent() {
+        let sw = if node.stroke_width > 0.0 { node.stroke_width * scale } else { 1.1 * scale }
+        fb.stroke_rounded_rect(r, rad, sw, border)
+    }
+
+    let fg = if has_fg_override {
+        fg_override
+    } else if node.has_color {
+        node.color
+    } else if active {
+        rgb(177u8, 198u8, 255u8)
+    } else if hovered {
+        rgb(242u8, 245u8, 252u8)
+    } else {
+        rgb(211u8, 214u8, 223u8)
+    }
+
+    let has_icon = !node.icon_path.is_empty()
+    let has_label = !label.is_empty()
+
+    if has_icon {
+        let probe = parse_svg_path(node.icon_path, 0.0, 0.0, scale)
+        let (ok, bx0, by0, bx1, by1) = vector_path_bounds(probe)
+        if ok {
+            let icon_w = bx1 - bx0
+            let icon_h = by1 - by0
+            let target_cx = if has_label {
+                r.x + 10.0 * scale + icon_w * 0.5
+            } else {
+                r.x + r.w * 0.5
+            }
+            let target_cy = r.y + r.h * 0.5
+            let ox = target_cx - (bx0 + icon_w * 0.5)
+            let oy = target_cy - (by0 + icon_h * 0.5)
+            let icon_vp = parse_svg_path(node.icon_path, ox, oy, scale)
+            fb.stroke_path(icon_vp, std.f64.max(1.2, 1.7 * scale), fg)
+            if has_label {
+                let lx = r.x + 16.0 * scale + icon_w
+                let tr = RectF { x: lx, y: r.y, w: std.f64.max(4.0, r.x + r.w - lx - 6.0 * scale), h: r.h }
+                fb.draw_text_aligned(label, tr, node.font_size * scale, fg, "left", active || node.bold, true)
+                return
+            }
+        }
+    }
+
+    if has_label {
+        let tr = RectF { x: r.x + 6.0 * scale, y: r.y, w: std.f64.max(4.0, r.w - 12.0 * scale), h: r.h }
+        fb.draw_text_aligned(label, tr, node.font_size * scale, fg, "center", active || node.bold, true)
+    }
+}

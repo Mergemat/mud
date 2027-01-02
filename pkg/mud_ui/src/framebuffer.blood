@@ -630,6 +630,55 @@ pub fn Framebuffer.blit_layer(mut fb: Framebuffer, src: Framebuffer, dst_x: i64,
     }
 }
 
+/// Blit a premultiplied RGBA8 source layer onto `fb` at `(dst_x, dst_y)` modulated by `alpha` in `[0, 1]`.
+pub fn Framebuffer.blit_layer_alpha(mut fb: Framebuffer, src: Framebuffer, dst_x: i64, dst_y: i64, alpha: f64) {
+    let a_scale = std.f64.round(std.f64.clamp(alpha, 0.0, 1.0) * 255.0).to_u32()
+    if a_scale == 0u32 { return }
+    if a_scale >= 255u32 {
+        fb.blit_layer(src, dst_x, dst_y, false)
+        return
+    }
+    let dst_rect = RectI { x: dst_x, y: dst_y, w: src.width.to_i64(), h: src.height.to_i64() }.intersect(fb.clip)
+    if dst_rect.is_empty() { return }
+    let sx0 = (dst_rect.x - dst_x).to_u64()
+    let sy0 = (dst_rect.y - dst_y).to_u64()
+    let copy_w = dst_rect.w.to_u64()
+    let copy_h = dst_rect.h.to_u64()
+    let dx0 = dst_rect.x.to_u64()
+    let dy0 = dst_rect.y.to_u64()
+
+    let row = 0u64
+    while row < copy_h {
+        let s_base = ((sy0 + row) * src.width + sx0) * 4u64
+        let d_base = ((dy0 + row) * fb.width + dx0) * 4u64
+        let col = 0u64
+        while col < copy_w {
+            let s_off = s_base + col * 4u64
+            let sa0 = src.pixels[s_off + 3u64].to_u32()
+            if sa0 > 0u32 {
+                let sa = (sa0 * a_scale + 127u32) / 255u32
+                if sa > 0u32 {
+                    let sr = (src.pixels[s_off].to_u32() * a_scale + 127u32) / 255u32
+                    let sg = (src.pixels[s_off + 1u64].to_u32() * a_scale + 127u32) / 255u32
+                    let sb = (src.pixels[s_off + 2u64].to_u32() * a_scale + 127u32) / 255u32
+                    let d_off = d_base + col * 4u64
+                    let inv = 255u32 - sa
+                    let nr = sr + (fb.pixels[d_off].to_u32() * inv + 127u32) / 255u32
+                    let ng = sg + (fb.pixels[d_off + 1u64].to_u32() * inv + 127u32) / 255u32
+                    let nb = sb + (fb.pixels[d_off + 2u64].to_u32() * inv + 127u32) / 255u32
+                    let na = sa + (fb.pixels[d_off + 3u64].to_u32() * inv + 127u32) / 255u32
+                    fb.pixels[d_off] = if nr > 255u32 { 255u8 } else { nr.to_u8() }
+                    fb.pixels[d_off + 1u64] = if ng > 255u32 { 255u8 } else { ng.to_u8() }
+                    fb.pixels[d_off + 2u64] = if nb > 255u32 { 255u8 } else { nb.to_u8() }
+                    fb.pixels[d_off + 3u64] = if na > 255u32 { 255u8 } else { na.to_u8() }
+                }
+            }
+            col += 1u64
+        }
+        row += 1u64
+    }
+}
+
 /// Composite a shader frame (`is_bgra == true` for Metal BGRA8 premul, `false` for RGBA8 premul)
 /// stretched cleanly into `dst` rect with bilinear filtering.
 pub fn Framebuffer.composite_shader_frame(

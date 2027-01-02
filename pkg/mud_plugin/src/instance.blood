@@ -29,10 +29,12 @@ pub struct ClapPluginInstance<P> {
     // Pre-allocated MIDI/analysis scratch
     midi_out_scratch: Vec<u64> = []
     obs_scratch: [f32; 64] = [0.0f32; 64]
+    telemetry_scratch: [f32; 32] = [0.0f32; 32]
     note_mask_lo: u64 = 0u64
     note_mask_hi: u64 = 0u64
     analysis_seq: u32 = 0u32
     pub analysis: AnalysisRing
+    pub telemetry: AtomicTelemetry
 
     // Presets, session JSON, and pluggable GUI hooks
     pub presets: PresetManager
@@ -60,6 +62,7 @@ pub fn ClapPluginInstance.create<P: mud.Plugin + std.Storable>(
         current_latency: if init_lat > 0i32 { init_lat.to_u32() } else { 0u32 },
         midi_out_scratch: move midi_scratch,
         analysis: AnalysisRing.new(),
+        telemetry: AtomicTelemetry.new(),
         presets: PresetManager.new(spec, factory_presets_json, user_presets_dir),
     }
     for i in 0..np {
@@ -101,6 +104,7 @@ pub fn ClapPluginInstance.activate<P: mud.Plugin + std.Storable>(
     inst.note_mask_lo = 0u64
     inst.note_mask_hi = 0u64
     inst.analysis.reset()
+    inst.telemetry.reset()
     inst.active = true
     true
 }
@@ -129,6 +133,7 @@ pub fn ClapPluginInstance.reset<P: mud.Plugin + std.Storable>(mut inst: ClapPlug
     inst.note_mask_lo = 0u64
     inst.note_mask_hi = 0u64
     inst.analysis.reset()
+    inst.telemetry.reset()
 }
 
 // --- Audio & Note Ports ---
@@ -626,6 +631,10 @@ pub fn ClapPluginInstance.process<P: mud.Plugin + std.Storable>(
     }
     let inv_n = 1.0f32 / n.to_f32()
     let obs_n = inst.runner.observations(mut inst.obs_scratch)
+    let telem_n = inst.runner.telemetry(mut inst.telemetry_scratch)
+    if telem_n > 0u64 {
+        inst.telemetry.publish(inst.telemetry_scratch, telem_n)
+    }
     let wave_n = if n < ANALYSIS_WAVE_LEN { n } else { ANALYSIS_WAVE_LEN }
     inst.analysis_seq = inst.analysis_seq.wrapping_add(1u32)
 
@@ -643,12 +652,16 @@ pub fn ClapPluginInstance.process<P: mud.Plugin + std.Storable>(
         bypassed: if inst.bypassed { 1u32 } else { 0u32 },
         obs_count: if obs_n > 0i32 { obs_n.to_u32() } else { 0u32 },
         wave_count: wave_n.to_u32(),
+        telemetry_count: telem_n.to_u32(),
         note_mask_lo: inst.note_mask_lo,
         note_mask_hi: inst.note_mask_hi,
         seq: inst.analysis_seq,
     }
     for i in 0..snap.obs_count.to_u64() {
         snap.observations[i] = inst.obs_scratch[i]
+    }
+    for i in 0..snap.telemetry_count.to_u64() {
+        snap.telemetry[i] = inst.telemetry_scratch[i]
     }
     for i in 0..wave_n {
         let src_i = (i * n) / wave_n
@@ -1174,13 +1187,21 @@ pub fn clap_abi_analysis_pop<P: mud.Plugin + std.Storable>(
         std.f64.clamp(10.0 * std.f64.log10(avg_e / mono_e), 0.0, 144.0).to_f32()
     } else { 0.0f32 }
 
+    let out_taps = s.observations
+    let out_tap_count = s.obs_count
+    if out_tap_count == 0u32 && s.telemetry_count > 0u32 {
+        let tc = if s.telemetry_count.to_u64() <= ANALYSIS_TELEMETRY_LEN { s.telemetry_count.to_u64() } else { ANALYSIS_TELEMETRY_LEN }
+        for i in 0..tc { out_taps[i] = s.telemetry[i] }
+        out_tap_count = tc.to_u32()
+    }
+
     let res = ClapAnalysisOut {
         live: 1i32,
         has_in_corr: 0i32,
         in_mono_null: 0i32,
         has_out_corr: if has_corr { 1i32 } else { 0i32 },
         out_mono_null: if mono_null { 1i32 } else { 0i32 },
-        tap_count: s.obs_count,
+        tap_count: out_tap_count,
         wave_count: s.wave_count,
         sample_rate: s.sample_rate.to_f64(),
         in_rms: lin_to_db(in_rms_lin),
@@ -1201,10 +1222,22 @@ pub fn clap_abi_analysis_pop<P: mud.Plugin + std.Storable>(
         out_corr: corr,
         out_mono_loss: mono_loss,
         out_peak_hz: 0.0f32,
-        taps: s.observations,
+        taps: out_taps,
         wave_l: s.wave_l,
         wave_r: s.wave_r,
     }
     out_snap = res
     1u32
+}
+
+/// Lock-free read of the latest audio->UI custom telemetry floats (up to 32 channels).
+pub fn clap_abi_telemetry_read<P: mud.Plugin + std.Storable>(
+    handle: u64,
+    mut out: [f32],
+) -> u32 {
+    if handle == 0u64 { return 0u32 }
+    let inst = std.hot.box_take<ClapPluginInstance<P>>(handle)
+    let n = inst.telemetry.read(mut out)
+    std.hot.box_put<ClapPluginInstance<P>>(handle, move inst)
+    n
 }
